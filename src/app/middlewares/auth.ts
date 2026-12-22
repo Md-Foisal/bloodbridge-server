@@ -46,8 +46,8 @@ const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
  * 3. wrong role -> 403
  * 4. blocked users can still read, but every write is 403 BLOCKED
  */
-export const auth =
-  (...roles: Role[]) =>
+const check =
+  (roles: Role[], blockedMayWrite: boolean) =>
   async (req: Request, _res: Response, next: NextFunction) => {
     const header = req.headers.authorization;
     if (!header?.startsWith("Bearer ")) {
@@ -85,11 +85,17 @@ export const auth =
     if (roles.length && !roles.includes(user.role)) {
       throw new AppError(403, "You don't have permission to do this", "FORBIDDEN");
     }
-    if (user.status === "blocked" && !READ_METHODS.has(req.method)) {
+    if (user.status === "blocked" && !blockedMayWrite && !READ_METHODS.has(req.method)) {
       throw new AppError(403, "Your account is blocked, contact an admin", "BLOCKED");
     }
     next();
   };
+
+export const auth = (...roles: Role[]) => check(roles, false);
+
+// same checks, but a blocked user may still write. only for their own notifications,
+// so they can read and clear the "your account is blocked" one
+export const authEvenBlocked = (...roles: Role[]) => check(roles, true);
 
 // for handlers after auth(): tells typescript the user is there
 export function currentUser(req: Request): AuthUser {
