@@ -7,6 +7,7 @@ import { updateMeSchema } from "./user.validation.js";
 const router = Router();
 
 router.get("/me", auth(), userController.me);
+router.get("/me/donations", auth(), userController.donations);
 router.patch("/me", auth(), validateRequest(updateMeSchema), userController.updateMe);
 
 export const UserRoutes = router;

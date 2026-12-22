@@ -6,12 +6,16 @@ import { toPublicUser } from "./user.utils.js";
 
 const toMe = async (doc: UserDoc): Promise<Me> => ({
   ...toPublicUser(doc),
-  donationsCount: await userService.donationsCount(doc._id.toHexString()),
+  ...(await userService.counts(doc)),
+  memberSince: doc.createdAt ?? null,
 });
 
 export const userController = {
   async me(req: Request, res: Response) {
     res.json({ data: await toMe(currentUser(req).doc) });
+  },
+  async donations(req: Request, res: Response) {
+    res.json({ data: await userService.donations(currentUser(req).doc) });
   },
   async updateMe(req: Request, res: Response) {
     const updated = await userService.updateMe(currentUser(req).doc, req.body);

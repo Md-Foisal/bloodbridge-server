@@ -2,7 +2,7 @@ import type { ObjectId } from "mongodb";
 import { requestsCol, usersCol } from "../../config/collections.js";
 import { AppError } from "../../utils/AppError.js";
 import { geoService } from "../geo/geo.service.js";
-import type { UserDoc } from "./user.interface.js";
+import type { MyDonation, UserDoc } from "./user.interface.js";
 import type { UpdateMeInput } from "./user.validation.js";
 
 async function updateMe(user: UserDoc, input: UpdateMeInput) {
@@ -27,9 +27,41 @@ async function updateMe(user: UserDoc, input: UpdateMeInput) {
   return updated;
 }
 
-// how many requests this person really donated to
-async function donationsCount(userId: string) {
-  return (await requestsCol()).countDocuments({ "donor.id": userId, status: "done" });
+// numbers for the profile: donations really made and requests created
+async function counts(user: UserDoc) {
+  const col = await requestsCol();
+  const [donationsCount, requestsCreated] = await Promise.all([
+    col.countDocuments({ "donor.id": user._id.toHexString(), status: "done" }),
+    col.countDocuments({ requesterId: user._id }),
+  ]);
+  return { donationsCount, requestsCreated };
 }
 
-export const userService = { updateMe, donationsCount };
+// every request this user donated to or is on the way to, for the profile timeline
+async function donations(user: UserDoc): Promise<MyDonation[]> {
+  const docs = await (await requestsCol())
+    .find({ "donor.id": user._id.toHexString(), status: { $in: ["inprogress", "done"] } })
+    .sort({ donationDate: -1, donationTime: -1, _id: -1 })
+    .toArray();
+  const lastAt = (doc: (typeof docs)[number], status: string) =>
+    doc.statusHistory?.filter((h) => h.status === status).at(-1)?.at ?? null;
+
+  return docs.map((doc) => ({
+    requestId: doc._id.toHexString(),
+    donationDate: doc.donationDate,
+    donationTime: doc.donationTime,
+    hospitalName: doc.hospitalName,
+    recipientDistrict: doc.recipientDistrict,
+    recipientUpazila: doc.recipientUpazila,
+    // first name only, the rest of the request stays private
+    recipientFirstName: doc.recipientName.trim().split(/\s+/)[0],
+    bloodGroup: doc.bloodGroup,
+    urgency: doc.urgency ?? "normal",
+    status: doc.status as "inprogress" | "done",
+    acceptedAt: lastAt(doc, "inprogress"),
+    completedAt: doc.status === "done" ? lastAt(doc, "done") : null,
+    requestCreatedAt: doc.createdAt,
+  }));
+}
+
+export const userService = { updateMe, counts, donations };
