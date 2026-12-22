@@ -21,6 +21,9 @@ The name comes from `SITE_NAME` in `.env` (see `src/app/config`), so it shows up
 - **Funding with SSLCommerz** (sandbox): the server opens the payment session, and when SSLCommerz posts back it asks SSLCommerz's validation API about the `val_id` and checks the transaction id, amount and currency before marking it paid. A faked success form does nothing.
 - **Dashboard stats**: total donors, total funding, total requests, requests per status and blood group, and daily (14 days), weekly (8 weeks) and monthly (6 months) charts, all grouped in Dhaka time with MongoDB aggregation.
 - **AI chatbot** with Google Gemini. Answers stream back as plain text. It only talks about blood donation and always tells people to see a doctor for personal medical advice.
+- **Next eligible date**: donors can give blood again 90 days after their last donation. The date moves forward by itself when a request they donated to is marked done, and the profile shows how many donations they made. Donor search lists the ones who can donate today first, nobody is hidden.
+- **Urgency**: every request is critical, urgent or normal. The public list shows critical ones first, then the nearest donation time.
+- **Notifications**: the requester hears when someone offers to donate, requester and donor hear when a request is done or canceled, and users hear when an admin changes their role or blocks them.
 - **Contact form** messages saved for the admin.
 - Validation with zod on every input, the same error shape everywhere, rate limits on chat, contact and checkout, security headers, CORS only for the site.
 
@@ -32,23 +35,25 @@ All routes start with `/api`. Lists come back as `{ data, meta: { page, limit, t
 | --- | --- | --- |
 | GET | `/geo/districts` | public |
 | GET | `/geo/upazilas?districtId=` | public |
-| GET | `/requests/pending?page&limit&bloodGroup&districtId` | public |
+| GET | `/requests/pending?page&limit&bloodGroup&districtId&urgency` | public |
 | GET | `/donors/search?bloodGroup&districtId&upazilaId` | public |
 | GET | `/stats/public` | public |
 | POST | `/contact` | public |
 | POST | `/chat` | public (streamed text) |
 | GET / PATCH | `/users/me` | logged in |
 | POST | `/requests` | logged in, active |
-| GET | `/requests/mine?status&page&limit` | logged in |
+| GET | `/requests/mine?status&urgency&page&limit` | logged in |
 | GET | `/requests/mine/recent` | logged in |
 | GET | `/requests/:id` | logged in |
 | PATCH / DELETE | `/requests/:id` | requester or admin |
 | PATCH | `/requests/:id/status` | requester (inprogress → done/canceled), volunteer, admin |
 | POST | `/requests/:id/donate` | logged in, active, not the requester |
+| GET | `/notifications?limit` | logged in (blocked too) |
+| PATCH | `/notifications/:id/read`, `/notifications/read-all` | owner (blocked too) |
 | GET | `/fundings?page&limit` | logged in |
 | POST | `/fundings/checkout` | logged in, active |
 | POST | `/fundings/ssl/success`, `/fail`, `/cancel`, `/ipn` | SSLCommerz |
-| GET | `/requests?status&search&bloodGroup&districtId&page&limit` | volunteer, admin |
+| GET | `/requests?status&urgency&search&bloodGroup&districtId&page&limit` | volunteer, admin |
 | GET | `/stats/dashboard` | volunteer, admin |
 | GET | `/admin/users?status&role&search&page&limit` | admin |
 | PATCH | `/admin/users/:id/status`, `/admin/users/:id/role` | admin |
@@ -83,7 +88,7 @@ src/
     middlewares/    auth, validateRequest, rate limits, headers, errors
     routes/         puts every module under /api
     modules/
-      geo/ user/ request/ donor/ funding/ stats/ admin/ contact/ chat/
+      geo/ user/ request/ donor/ funding/ stats/ admin/ contact/ chat/ notification/
         <name>.route.ts  .controller.ts  .service.ts  .validation.ts  .interface.ts
     utils/          AppError, pagination, dates, zod helpers
 scripts/            make-admin, seed
@@ -100,7 +105,7 @@ npm run dev               # http://localhost:5000
 
 - `npm test` runs the tests against an in-memory MongoDB (no `.env` needed, outside calls are faked)
 - `npm run typecheck`
-- `npm run seed` fills the database with demo users, requests and fundings
+- `npm run seed` fills the database with demo users, requests, fundings and notifications
 - `npm run make-admin -- someone@mail.com` makes an existing account admin
 
 Missing keys don't crash the server: the routes that need them answer with a clear 503 until they are set.
