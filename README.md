@@ -4,8 +4,9 @@ The REST API behind BloodBridge, a blood donation platform for Bangladesh. Peopl
 
 The site itself (Next.js) lives in a separate repository. Login is done there with Better Auth, this server only checks the JWT it hands out.
 
-- Live API: https://LIVE_API_URL_HERE
-- Live site: https://LIVE_SITE_URL_HERE
+- Live API: https://bloodbridge-api.vercel.app
+- Live site: https://joinbloodbridge.vercel.app
+- Client repo: https://github.com/Md-Foisal/bloodbridge-client
 
 The name comes from `SITE_NAME` in `.env` (see `src/app/config`), so it shows up in the root route, the payment page and the chatbot.
 
@@ -106,7 +107,7 @@ Missing keys don't crash the server: the routes that need them answer with a cle
 
 ## Deploy
 
-Vercel picks up the Express app from `src/index.ts` with no extra config. Add the same variables as `.env.example` in the project settings, with `CLIENT_URL` set to the live site and `SERVER_URL` set to the live API (SSLCommerz posts back there).
+Vercel picks up the Express app from `src/index.ts` (`vercel.json` only sets the framework to Express). Add the same variables as `.env.example` in the project settings, with `CLIENT_URL` set to the live site and `SERVER_URL` set to the live API (SSLCommerz posts back there).
 
 ## npm packages
 
