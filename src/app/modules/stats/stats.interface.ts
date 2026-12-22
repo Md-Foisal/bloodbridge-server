@@ -18,3 +18,25 @@ export interface DashboardStats {
   monthly: Array<{ month: string; count: number }>; // last 6 months, yyyy-mm
   bloodGroups: Array<{ bloodGroup: BloodGroup; count: number }>;
 }
+
+export type NeedLevel = "critical" | "high" | "normal";
+
+// how much each blood group is needed right now, from the pending requests
+export interface GroupNeed {
+  bloodGroup: BloodGroup;
+  openCount: number;
+  criticalCount: number;
+  urgentCount: number;
+  score: number; // critical 3, urgent 2, normal 1
+  level: NeedLevel;
+}
+
+export type ActivityType = "request_posted" | "donation_done" | "donor_joined";
+
+// one line of the "happening now" feed, no names or emails
+export interface ActivityEvent {
+  type: ActivityType;
+  bloodGroup: BloodGroup | null;
+  district: string | null;
+  at: Date;
+}

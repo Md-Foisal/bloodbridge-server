@@ -3,7 +3,7 @@ import type { UserDoc } from "../user/user.interface.js";
 import { fundingsCol, requestsCol, usersCol } from "../../config/collections.js";
 import { BLOOD_GROUPS, REQUEST_STATUSES, TIME_ZONE } from "../../utils/constants.js";
 import { addDays, addMonths, dhakaDate, dhakaDayStart, mondayOf } from "../../utils/dates.js";
-import type { DashboardStats, PublicStats } from "./stats.interface.js";
+import type { ActivityEvent, DashboardStats, GroupNeed, NeedLevel, PublicStats } from "./stats.interface.js";
 
 type Bucket = { _id: string; count: number };
 
@@ -104,4 +104,69 @@ async function dashboardStats(): Promise<DashboardStats> {
   };
 }
 
-export const statsService = { publicStats, dashboardStats };
+const WEIGHT = { critical: 3, urgent: 2, normal: 1 } as const;
+
+// critical: 2+ critical asks or a big pile; high: any critical or a few asks; normal: the rest
+export function needLevel(criticalCount: number, score: number): NeedLevel {
+  if (criticalCount >= 2 || score >= 6) return "critical";
+  if (criticalCount >= 1 || score >= 3) return "high";
+  return "normal";
+}
+
+async function need(): Promise<GroupNeed[]> {
+  const rows = await (await requestsCol())
+    .aggregate<{ _id: { bloodGroup: string; urgency: keyof typeof WEIGHT }; count: number }>([
+      { $match: { status: "pending" } },
+      { $group: { _id: { bloodGroup: "$bloodGroup", urgency: { $ifNull: ["$urgency", "normal"] } }, count: { $sum: 1 } } },
+    ])
+    .toArray();
+
+  return BLOOD_GROUPS.map((bloodGroup) => {
+    const mine = rows.filter((r) => r._id.bloodGroup === bloodGroup);
+    const count = (u: keyof typeof WEIGHT) => mine.filter((r) => r._id.urgency === u).reduce((n, r) => n + r.count, 0);
+    const criticalCount = count("critical");
+    const urgentCount = count("urgent");
+    const openCount = mine.reduce((n, r) => n + r.count, 0);
+    const score = criticalCount * WEIGHT.critical + urgentCount * WEIGHT.urgent + (openCount - criticalCount - urgentCount) * WEIGHT.normal;
+    return { bloodGroup, openCount, criticalCount, urgentCount, score, level: needLevel(criticalCount, score) };
+  });
+}
+
+// newest requests posted, donations finished and people joining, merged into one feed
+async function activity(limit: number): Promise<ActivityEvent[]> {
+  const [requests, users] = await Promise.all([requestsCol(), usersCol()]);
+  const [posted, done, joined] = await Promise.all([
+    requests.find({}, { projection: { bloodGroup: 1, recipientDistrict: 1, createdAt: 1 } }).sort({ createdAt: -1 }).limit(limit).toArray(),
+    requests
+      .find({ status: "done" }, { projection: { bloodGroup: 1, recipientDistrict: 1, statusHistory: 1, updatedAt: 1 } })
+      .sort({ updatedAt: -1 })
+      .limit(limit)
+      .toArray(),
+    users
+      .find({ status: { $ne: "blocked" } }, { projection: { bloodGroup: 1, district: 1, createdAt: 1 } })
+      .sort({ createdAt: -1 })
+      .limit(limit)
+      .toArray(),
+  ]);
+
+  const events: ActivityEvent[] = [
+    ...posted.map((r) => ({ type: "request_posted" as const, bloodGroup: r.bloodGroup, district: r.recipientDistrict, at: r.createdAt })),
+    ...done.map((r) => ({
+      type: "donation_done" as const,
+      bloodGroup: r.bloodGroup,
+      district: r.recipientDistrict,
+      at: r.statusHistory?.filter((h) => h.status === "done").at(-1)?.at ?? r.updatedAt,
+    })),
+    ...joined
+      .filter((u) => u.createdAt)
+      .map((u) => ({ type: "donor_joined" as const, bloodGroup: u.bloodGroup ?? null, district: u.district ?? null, at: u.createdAt! })),
+  ];
+  // nothing from the future (a request marked done before its date keeps the real time anyway)
+  const now = Date.now();
+  return events
+    .filter((e) => new Date(e.at).getTime() <= now)
+    .sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())
+    .slice(0, limit);
+}
+
+export const statsService = { publicStats, dashboardStats, need, activity };
