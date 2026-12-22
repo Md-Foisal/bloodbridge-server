@@ -197,7 +197,7 @@ function openRequestDistricts() {
 }
 
 function createRequests(users: SeedUser[]) {
-  const [, , demoDonor] = users;
+  const [admin, volunteer, demoDonor] = users;
   const requesters = users.filter((u) => u.role === "donor");
 
   // open ones were posted in the last 3 weeks for a date still ahead,
@@ -253,7 +253,9 @@ function createRequests(users: SeedUser[]) {
       history.push({ status: "inprogress", at: accepted, by: helper._id.toHexString() });
     }
     if (status === "done" || status === "canceled") {
-      history.push({ status, at: at(donationDate, between(12, 21)), by: requester._id.toHexString() });
+      // most are closed by the requester, some by the volunteer or admin who followed them up
+      const closer = i % 3 === 1 ? volunteer : i % 7 === 0 ? admin : requester;
+      history.push({ status, at: at(donationDate, between(12, 21)), by: closer._id.toHexString() });
     }
 
     return {
@@ -401,16 +403,18 @@ function createNotifications(users: SeedUser[], requests: Array<DonationRequestD
       `${mineOpen.donor.name} will donate ${mineOpen.bloodGroup} blood for ${mineOpen.recipientName} on ${readableDateTime(mineOpen.donationDate, mineOpen.donationTime)}.`,
       `/donation-requests/${mineOpen._id}`, 3, false);
   }
+  // the name of whoever made the last status change
+  const closedBy = (r: DonationRequestDoc) => users.find((u) => u._id.toHexString() === r.statusHistory.at(-1)?.by)?.name ?? r.requesterName;
   const helped = requests.find((r) => r.donor?.id === demoDonor._id.toHexString() && r.status === "done");
   if (helped) {
     add(demoDonor._id, "request_done", "Donation completed",
-      `${helped.requesterName} marked the ${helped.bloodGroup} donation for ${helped.recipientName} at ${helped.hospitalName} as done. Thank you for helping.`,
+      `${closedBy(helped)} marked the ${helped.bloodGroup} donation for ${helped.recipientName} at ${helped.hospitalName} as done. Thank you for helping.`,
       `/donation-requests/${helped._id}`, 30, false);
   }
   const canceled = requests.find((r) => r.requesterId.equals(demoDonor._id) && r.status === "canceled");
   if (canceled) {
     add(demoDonor._id, "request_canceled", "Donation request canceled",
-      `${volunteer.name} canceled the ${canceled.bloodGroup} donation for ${canceled.recipientName} at ${canceled.hospitalName}.`,
+      `${closedBy(canceled)} canceled the ${canceled.bloodGroup} donation for ${canceled.recipientName} at ${canceled.hospitalName}.`,
       `/donation-requests/${canceled._id}`, 120, true);
   }
   add(volunteer._id, "role_changed", "You are a volunteer now",
