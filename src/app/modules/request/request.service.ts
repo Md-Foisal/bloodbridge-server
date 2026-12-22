@@ -3,7 +3,7 @@ import { requestsCol, usersCol } from "../../config/collections.js";
 import type { AuthUser } from "../../middlewares/auth.js";
 import { AppError } from "../../utils/AppError.js";
 import { URGENCIES, type RequestStatus, type Urgency } from "../../utils/constants.js";
-import { dhakaDate } from "../../utils/dates.js";
+import { dhakaDate, readableDateTime } from "../../utils/dates.js";
 import { escapeRegex, paged, skipFor, type PageQuery } from "../../utils/pagination.js";
 import { geoService } from "../geo/geo.service.js";
 import { notificationService } from "../notification/notification.service.js";
@@ -228,7 +228,7 @@ async function donate(user: AuthUser, id: ObjectId) {
       userId: updated.requesterId,
       type: "donation_offer",
       title: "A donor is coming",
-      body: `${user.name} will donate ${updated.bloodGroup} blood for ${updated.recipientName} on ${updated.donationDate} at ${updated.donationTime}.`,
+      body: `${user.name} will donate ${updated.bloodGroup} blood for ${updated.recipientName} on ${readableDateTime(updated.donationDate, updated.donationTime)}.`,
       link: `/donation-requests/${updated._id}`,
     },
   ]);

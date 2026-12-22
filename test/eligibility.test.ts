@@ -84,3 +84,13 @@ describe("next eligible date", () => {
     );
   });
 });
+
+describe("readable dates", () => {
+  test("12 hour clock with midnight and noon", async () => {
+    const { readableDateTime } = await import("../src/app/utils/dates.js");
+    assert.equal(readableDateTime("2026-12-31", "17:00"), "31 Dec 2026 at 5:00 PM");
+    assert.equal(readableDateTime("2027-01-05", "00:30"), "5 Jan 2027 at 12:30 AM");
+    assert.equal(readableDateTime("2027-03-09", "12:05"), "9 Mar 2027 at 12:05 PM");
+    assert.equal(readableDateTime("2027-03-09"), "9 Mar 2027");
+  });
+});

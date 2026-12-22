@@ -14,7 +14,7 @@ import { config } from "../src/app/config/index.js";
 import { geoService } from "../src/app/modules/geo/geo.service.js";
 import type { DonationRequestDoc, StatusChange } from "../src/app/modules/request/request.interface.js";
 import type { Role, RequestStatus, Urgency } from "../src/app/utils/constants.js";
-import { addDays, dhakaDate, dhakaDayStart } from "../src/app/utils/dates.js";
+import { addDays, dhakaDate, dhakaDayStart, readableDateTime } from "../src/app/utils/dates.js";
 import { hashPassword } from "./password.js";
 import { cardTypes, contactMessages, demoPeople, fundAmounts, hospitals, messages, people, recipients, type Person } from "./seed-data.js";
 
@@ -271,7 +271,7 @@ function createNotifications(users: SeedUser[], requests: Array<DonationRequestD
   const mineOpen = requests.find((r) => r.requesterId.equals(demoDonor._id) && r.status === "inprogress" && r.donor);
   if (mineOpen?.donor) {
     add(demoDonor._id, "donation_offer", "A donor is coming",
-      `${mineOpen.donor.name} will donate ${mineOpen.bloodGroup} blood for ${mineOpen.recipientName} on ${mineOpen.donationDate} at ${mineOpen.donationTime}.`,
+      `${mineOpen.donor.name} will donate ${mineOpen.bloodGroup} blood for ${mineOpen.recipientName} on ${readableDateTime(mineOpen.donationDate, mineOpen.donationTime)}.`,
       `/donation-requests/${mineOpen._id}`, 3, false);
   }
   const helped = requests.find((r) => r.donor?.id === demoDonor._id.toHexString() && r.status === "done");

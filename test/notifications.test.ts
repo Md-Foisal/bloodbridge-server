@@ -16,13 +16,13 @@ describe("notifications are created", () => {
   test("donating tells the requester", async () => {
     const owner = await api.as("donor");
     const donor = await api.as("donor", { name: "Tanvir Ahmed" });
-    const id = await api.addRequest(owner);
+    const id = await api.addRequest(owner, { donationDate: "2099-12-31", donationTime: "17:00", recipientName: "Mizanur Rahman", bloodGroup: "B+" });
     await donor.post(`/api/requests/${id}/donate`);
 
     const { data, meta } = await notes(owner);
     assert.equal(meta.unread, 1);
     assert.equal(data[0].type, "donation_offer");
-    assert.match(data[0].body, /Tanvir Ahmed/);
+    assert.equal(data[0].body, "Tanvir Ahmed will donate B+ blood for Mizanur Rahman on 31 Dec 2099 at 5:00 PM.");
     assert.equal(data[0].link, `/donation-requests/${id}`);
     assert.equal(data[0].read, false);
     assert.equal((await notes(donor)).data.length, 0, "the donor clicked, no note for them");
