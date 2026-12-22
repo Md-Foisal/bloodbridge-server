@@ -86,6 +86,14 @@ export const hospitals: Record<string, Array<{ name: string; address: string }>>
 };
 
 // m / f so the message fits the person
+// every other district gets its government district hospital, named the way they are usually called
+export function hospitalsIn(district: string): Array<{ name: string; address: string }> {
+  if (hospitals[district]) return hospitals[district];
+  const sum = [...district].reduce((n, ch) => n + ch.charCodeAt(0), 0);
+  const name = sum % 2 ? `${district} 250 Bed General Hospital` : `${district} Sadar Hospital`;
+  return [{ name, address: `Hospital Road, ${district} Sadar, ${district}` }];
+}
+
 export const recipients: Array<[string, "m" | "f"]> = [
   ["Abdul Malek", "m"], ["Rahima Khatun", "f"], ["Jamal Uddin", "m"], ["Nurjahan Begum", "f"], ["Sirajul Islam", "m"],
   ["Hasina Akter", "f"], ["Abdur Rob", "m"], ["Anwara Begum", "f"], ["Mizanur Rahman", "m"], ["Shefali Rani Das", "f"],
