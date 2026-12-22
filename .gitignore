@@ -1,0 +1,12 @@
+node_modules
+dist
+.env
+.env.*
+!.env.example
+.vercel
+.vercelignore
+CLAUDE.md
+AGENTS.md
+.claude
+*.log
+.DS_Store
