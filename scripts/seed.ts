@@ -9,6 +9,7 @@
 // running it again replaces the old demo data only (everything it made has seed: true),
 // accounts people made themselves are not touched.
 import { ObjectId, type Db } from "mongodb";
+import districtsFile from "../src/app/modules/geo/data/districts.json" with { type: "json" };
 import { closeDb, getDb } from "../src/app/config/db.js";
 import { config } from "../src/app/config/index.js";
 import { geoService } from "../src/app/modules/geo/geo.service.js";
@@ -23,7 +24,7 @@ import {
   firstNames,
   fundAmounts,
   groupWeights,
-  hospitals,
+  hospitalsIn,
   lastNames,
   messages,
   people,
@@ -174,6 +175,27 @@ async function createUsers(db: Db) {
   return users;
 }
 
+// districts for the open requests: one from each division in turn (small districts too),
+// with the big cities showing up a bit more often
+function openRequestDistricts() {
+  const rows = (districtsFile as unknown as Array<{ type: string; data?: Array<{ name: string; division_id: string }> }>).find(
+    (part) => part.type === "table",
+  )!.data!;
+  const byDivision = new Map<string, string[]>();
+  for (const row of rows) byDivision.set(row.division_id, [...(byDivision.get(row.division_id) ?? []), row.name]);
+  const queues = [...byDivision.values()].map((names) => [...names].sort(() => rnd() - 0.5));
+  const order: string[] = [];
+  while (queues.some((q) => q.length)) for (const q of queues) if (q.length) order.push(q.shift()!);
+  // big cities again near the front
+  order.splice(3, 0, "Dhaka");
+  order.splice(9, 0, "Chattogram");
+  order.splice(14, 0, "Dhaka");
+  order.splice(20, 0, "Sylhet");
+  order.splice(26, 0, "Rajshahi");
+  order.splice(33, 0, "Khulna");
+  return order;
+}
+
 function createRequests(users: SeedUser[]) {
   const [, , demoDonor] = users;
   const requesters = users.filter((u) => u.role === "donor");
@@ -181,20 +203,24 @@ function createRequests(users: SeedUser[]) {
   // open ones were posted in the last 3 weeks for a date still ahead,
   // closed ones are spread over 6 months with a date that has passed
   const plan: RequestStatus[] = [
-    ...Array<RequestStatus>(14).fill("pending"),
+    ...Array<RequestStatus>(30).fill("pending"),
     ...Array<RequestStatus>(7).fill("inprogress"),
     ...Array<RequestStatus>(17).fill("done"),
     ...Array<RequestStatus>(7).fill("canceled"),
   ];
   // the demo donor owns one or two in every status, so their dashboard has something to show
-  const demoOwned = new Set([0, 5, 14, 21, 24, 38]);
+  const demoOwned = new Set([0, 5, 30, 37, 40, 54]);
+  const openPlaces = openRequestDistricts();
+  let openIndex = 0;
 
   const list = plan.map((status, i): DonationRequestDoc => {
     const open = status === "pending" || status === "inprogress";
     const requester = demoOwned.has(i) ? demoDonor : pick(requesters);
-    const hospitalDistrict = hospitals[requester.person.district] && rnd() < 0.75 ? requester.person.district : pick(Object.keys(hospitals));
+    // open requests walk through every division so the map lights up all over the country,
+    // closed ones mostly happen where the requester lives
+    const hospitalDistrict = open ? openPlaces[openIndex++ % openPlaces.length] : rnd() < 0.75 ? requester.person.district : pick(openPlaces);
     const { district, upazila } = place(hospitalDistrict);
-    const hospital = pick(hospitals[hospitalDistrict]);
+    const hospital = pick(hospitalsIn(hospitalDistrict));
     const [recipientName, gender] = recipients[(i * 7) % recipients.length];
     const fitting = messages.filter(([, g]) => g === "any" || g === gender);
 
