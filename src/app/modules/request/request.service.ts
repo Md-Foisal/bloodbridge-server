@@ -6,6 +6,7 @@ import { URGENCIES, type RequestStatus, type Urgency } from "../../utils/constan
 import { dhakaDate } from "../../utils/dates.js";
 import { escapeRegex, paged, skipFor, type PageQuery } from "../../utils/pagination.js";
 import { geoService } from "../geo/geo.service.js";
+import { notificationService } from "../notification/notification.service.js";
 import type { DonationRequestDoc } from "./request.interface.js";
 import type { CreateRequestInput, UpdateRequestInput } from "./request.validation.js";
 
@@ -149,6 +150,22 @@ async function recordDonation(donorId: string, donationDate: string) {
   );
 }
 
+// requester and donor hear about it, but not the person who clicked
+async function notifyClosed(actor: AuthUser, doc: DonationRequestDoc, status: "done" | "canceled") {
+  const people = new Set([doc.requesterId.toHexString(), doc.donor?.id].filter((id): id is string => !!id));
+  people.delete(actor.id);
+  const what = `the ${doc.bloodGroup} donation for ${doc.recipientName} at ${doc.hospitalName}`;
+  await notificationService.notify(
+    [...people].map((userId) => ({
+      userId,
+      type: status === "done" ? "request_done" : "request_canceled",
+      title: status === "done" ? "Donation completed" : "Donation request canceled",
+      body: status === "done" ? `${actor.name} marked ${what} as done. Thank you for helping.` : `${actor.name} canceled ${what}.`,
+      link: `/donation-requests/${doc._id}`,
+    })),
+  );
+}
+
 /**
  * - volunteer and admin: can set any status (they manage every request)
  * - the requester: only inprogress -> done or canceled (the two buttons on their table)
@@ -183,6 +200,7 @@ async function changeStatus(user: AuthUser, id: ObjectId, status: RequestStatus)
   });
   if (!updated) throw new AppError(409, "This request was just changed by someone else, reload and try again", "CONFLICT");
   if (status === "done" && updated.donor) await recordDonation(updated.donor.id, updated.donationDate);
+  if (status === "done" || status === "canceled") await notifyClosed(user, updated, status);
   return shape(updated);
 }
 
@@ -205,6 +223,15 @@ async function donate(user: AuthUser, id: ObjectId) {
     { returnDocument: "after" },
   );
   if (!updated) throw new AppError(409, "Someone is already donating for this request", "NOT_PENDING");
+  await notificationService.notify([
+    {
+      userId: updated.requesterId,
+      type: "donation_offer",
+      title: "A donor is coming",
+      body: `${user.name} will donate ${updated.bloodGroup} blood for ${updated.recipientName} on ${updated.donationDate} at ${updated.donationTime}.`,
+      link: `/donation-requests/${updated._id}`,
+    },
+  ]);
   return shape(updated);
 }
 
