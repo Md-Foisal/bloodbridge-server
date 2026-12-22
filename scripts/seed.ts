@@ -205,11 +205,11 @@ function createRequests(users: SeedUser[]) {
   const plan: RequestStatus[] = [
     ...Array<RequestStatus>(30).fill("pending"),
     ...Array<RequestStatus>(7).fill("inprogress"),
-    ...Array<RequestStatus>(17).fill("done"),
-    ...Array<RequestStatus>(7).fill("canceled"),
+    ...Array<RequestStatus>(24).fill("done"),
+    ...Array<RequestStatus>(9).fill("canceled"),
   ];
   // the demo donor owns one or two in every status, so their dashboard has something to show
-  const demoOwned = new Set([0, 5, 30, 37, 40, 54]);
+  const demoOwned = new Set([0, 5, 30, 37, 40, 61]);
   const openPlaces = openRequestDistricts();
   let openIndex = 0;
 
@@ -227,11 +227,14 @@ function createRequests(users: SeedUser[]) {
     let createdAt: Date;
     let donationDate: string;
     if (open) {
-      createdAt = at(addDays(today, -between(0, 20)), between(7, 22));
-      donationDate = addDays(today, between(1, 12));
+      // planned operations get posted weeks ahead, emergencies the same week
+      const ago = Math.floor(40 * rnd() ** 1.4);
+      createdAt = at(addDays(today, -ago), between(7, 22));
+      donationDate = addDays(today, between(1, ago > 20 ? 20 : 12));
     } else {
       // a few closed ones in the last two weeks too, so the daily chart is not empty
-      const ago = i % 3 === 0 ? between(4, 13) : between(14, 178);
+      // more of them in the recent months: the site is growing
+      const ago = i % 3 === 0 ? between(4, 13) : 14 + Math.floor(164 * rnd() ** 1.6);
       createdAt = at(addDays(today, -ago), between(7, 22));
       donationDate = addDays(dhakaDate(createdAt), between(1, Math.min(5, ago - 1)));
     }
@@ -359,21 +362,30 @@ async function setLastDonations(db: Db, users: SeedUser[], requests: DonationReq
   return last.size;
 }
 
-// a few people who never asked for or gave blood here joined in the last two weeks,
-// so the home page feed shows new donors next to requests and donations
-async function recentJoins(db: Db, users: SeedUser[], requests: DonationRequestDoc[]) {
-  const involved = new Set(requests.flatMap((r) => [r.requesterId.toHexString(), r.donor?.id ?? ""]));
-  const quiet = users.slice(3).filter((u) => !involved.has(u._id.toHexString())).slice(0, 6);
+// join dates grow toward today (more people sign up every month), and nobody joins
+// after the first request they posted or donated to
+async function spreadJoins(db: Db, users: SeedUser[], requests: DonationRequestDoc[]) {
+  const firstSeen = new Map<string, number>();
+  const seen = (id: string, at: Date) => firstSeen.set(id, Math.min(firstSeen.get(id) ?? Infinity, at.getTime()));
+  for (const r of requests) {
+    seen(r.requesterId.toHexString(), r.createdAt);
+    const accepted = r.statusHistory.find((h) => h.status === "inprogress");
+    if (r.donor && accepted) seen(r.donor.id, accepted.at);
+  }
+  let recent = 0;
   await Promise.all(
-    quiet.map((u, i) => {
-      const at = new Date(Date.now() - (i * 2 + 1) * DAY - between(1, 20) * HOUR);
+    users.slice(3).map((u) => {
+      const latest = Math.min(firstSeen.get(u._id.toHexString()) ?? Date.now(), Date.now()) - DAY;
+      let at = new Date(Date.now() - (1 + 178 * rnd() ** 3) * DAY - between(0, 20) * HOUR);
+      if (at.getTime() > latest) at = new Date(latest - between(1, 12) * DAY - between(0, 20) * HOUR);
+      if (Date.now() - at.getTime() < 14 * DAY) recent++;
       return Promise.all([
         db.collection("user").updateOne({ _id: u._id }, { $set: { createdAt: at, updatedAt: at } }),
         db.collection("account").updateOne({ userId: u._id }, { $set: { createdAt: at, updatedAt: at } }),
       ]);
     }),
   );
-  return quiet.length;
+  return recent;
 }
 
 // a few notes so the bell of each demo account is not empty
@@ -417,7 +429,7 @@ try {
   const { insertedIds } = await db.collection("donationRequests").insertMany(requests);
   requests.forEach((r, i) => Object.assign(r, { _id: insertedIds[i] }));
   const withLastDonation = await setLastDonations(db, users, requests);
-  const joinedRecently = await recentJoins(db, users, requests);
+  const joinedRecently = await spreadJoins(db, users, requests);
   await db.collection("notifications").insertMany(createNotifications(users, requests));
   await db.collection("fundings").insertMany(fundings);
   await db.collection("contactMessages").insertMany(
