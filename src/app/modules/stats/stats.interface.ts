@@ -67,6 +67,8 @@ export interface StatsBand {
     byStatus: { pending: number; inprogress: number; done: number; canceled: number };
   };
   donations: Counts;
+  openByGroup: Array<{ bloodGroup: BloodGroup; count: number }>; // open right now, x8
+  availableByGroup: Array<{ bloodGroup: BloodGroup; count: number }>; // donors who could give today, x8
   districts: { covered: string[]; total: number };
   updatedAt: Date;
 }

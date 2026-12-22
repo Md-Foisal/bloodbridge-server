@@ -302,6 +302,35 @@ describe("stats band", () => {
     assert.equal(odd.body.data.donors.series.length, 6);
   });
 
+  test("open requests and ready donors per group", async () => {
+    const { addDays, dhakaDate } = await import("../src/app/utils/dates.js");
+    await api.requests.deleteMany({});
+    await api.users.deleteMany({});
+    const today = dhakaDate();
+
+    const a = await api.as("donor", { bloodGroup: "O-" }); // never donated -> ready
+    await api.as("donor", { bloodGroup: "O-", lastDonatedAt: addDays(today, -100) }); // ready again
+    await api.as("donor", { bloodGroup: "O-", lastDonatedAt: addDays(today, -10) }); // resting
+    await api.as("donor", { bloodGroup: "O-", available: false });
+    await api.as("donor", { bloodGroup: "O-", status: "blocked" });
+    await api.as("donor", { bloodGroup: "A+" });
+
+    for (let i = 0; i < 3; i++) await api.addRequest(a, { bloodGroup: "O-", donationDate: addDays(today, 1) });
+    await api.addRequest(a, { bloodGroup: "O-", donationDate: addDays(today, -2) }); // time passed
+    await api.addRequest(a, { bloodGroup: "O-", donationDate: addDays(today, 1), status: "inprogress" });
+    await api.addRequest(a, { bloodGroup: "A+", donationDate: today, donationTime: "" }); // counts till the day ends
+
+    const res = await api.request("GET", "/api/stats/band");
+    assert.equal(res.headers.get("cache-control"), "public, max-age=60, s-maxage=60");
+    const b = res.body.data;
+    const of = (list: Array<{ bloodGroup: string; count: number }>) => Object.fromEntries(list.map((g) => [g.bloodGroup, g.count]));
+    assert.deepEqual(b.openByGroup.map((g: { bloodGroup: string }) => g.bloodGroup), ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]);
+    assert.deepEqual(of(b.openByGroup), { "A+": 1, "A-": 0, "B+": 0, "B-": 0, "AB+": 0, "AB-": 0, "O+": 0, "O-": 3 });
+    assert.deepEqual(of(b.availableByGroup), { "A+": 1, "A-": 0, "B+": 0, "B-": 0, "AB+": 0, "AB-": 0, "O+": 0, "O-": 2 });
+    // the same for every range
+    assert.deepEqual((await api.request("GET", "/api/stats/band?range=7d")).body.data.openByGroup, b.openByGroup);
+  });
+
   test("/stats/public keeps its fields", async () => {
     const { data } = (await api.request("GET", "/api/stats/public")).body;
     assert.deepEqual(Object.keys(data).sort(), ["districtsCovered", "done", "donors", "requests"]);

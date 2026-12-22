@@ -3,7 +3,7 @@ import type { DonationRequestDoc } from "../request/request.interface.js";
 import type { UserDoc } from "../user/user.interface.js";
 import { fundingsCol, requestsCol, usersCol } from "../../config/collections.js";
 import { BLOOD_GROUPS, REQUEST_STATUSES, TIME_ZONE } from "../../utils/constants.js";
-import { addDays, addMonths, dhakaDate, dhakaDayStart, mondayOf, stillAheadFilter } from "../../utils/dates.js";
+import { DONATION_GAP_DAYS, addDays, addMonths, dhakaDate, dhakaDayStart, mondayOf, stillAheadFilter } from "../../utils/dates.js";
 import type { BloodGroup } from "../../utils/constants.js";
 import { geoService } from "../geo/geo.service.js";
 import type { ActivityEvent, BandRange, DistrictCoverage, StatsBand, DashboardStats, GroupNeed, NeedLevel, PublicStats } from "./stats.interface.js";
@@ -209,7 +209,7 @@ async function band(range: BandRange = "6m"): Promise<StatsBand> {
 
   const [users, requests] = await Promise.all([usersCol(), requestsCol()]);
   const activeUsers = { status: { $ne: "blocked" as const } };
-  const [joinedDays, postedDays, doneDocs, statusRows, openNow, groupRows, districtIds, donors] = await Promise.all([
+  const [joinedDays, postedDays, doneDocs, statusRows, openNow, groupRows, districtIds, donors, openGroupRows, readyGroupRows] = await Promise.all([
     users.aggregate<Bucket>([{ $match: { ...activeUsers, createdAt: { $exists: true } } }, { $group: { _id: byDay, count: { $sum: 1 } } }]).toArray(),
     requests.aggregate<Bucket>([{ $group: { _id: byDay, count: { $sum: 1 } } }]).toArray(),
     requests.find({ status: "done" }, { projection: { statusHistory: 1, updatedAt: 1 } }).toArray(),
@@ -218,6 +218,23 @@ async function band(range: BandRange = "6m"): Promise<StatsBand> {
     users.aggregate<Bucket>([{ $match: activeUsers }, { $group: { _id: "$bloodGroup", count: { $sum: 1 } } }]).toArray(),
     users.distinct("districtId", activeUsers),
     users.countDocuments(activeUsers),
+    // open right now = pending and the donation time is still ahead (same rule as current=true)
+    requests
+      .aggregate<Bucket>([{ $match: { status: "pending", ...stillAheadFilter() } }, { $group: { _id: "$bloodGroup", count: { $sum: 1 } } }])
+      .toArray(),
+    // could give blood today: not blocked, "available" on, and 90 days since the last donation (same rule as donor search)
+    users
+      .aggregate<Bucket>([
+        {
+          $match: {
+            ...activeUsers,
+            available: { $ne: false },
+            $or: [{ lastDonatedAt: { $in: [null, ""] } }, { lastDonatedAt: { $lte: addDays(today, -DONATION_GAP_DAYS) } }],
+          },
+        },
+        { $group: { _id: "$bloodGroup", count: { $sum: 1 } } },
+      ])
+      .toArray(),
   ]);
 
   // a donation counts on the day it was marked done
@@ -251,6 +268,7 @@ async function band(range: BandRange = "6m"): Promise<StatsBand> {
     };
   };
   const statusCount = (s: string) => statusRows.find((r) => r._id === s)?.count ?? 0;
+  const perGroup = (rows: Bucket[]) => fill([...BLOOD_GROUPS], rows).map(({ key, count }) => ({ bloodGroup: key as BloodGroup, count }));
 
   return {
     range,
@@ -268,6 +286,8 @@ async function band(range: BandRange = "6m"): Promise<StatsBand> {
       byStatus: { pending: statusCount("pending"), inprogress: statusCount("inprogress"), done: statusCount("done"), canceled: statusCount("canceled") },
     },
     donations: { total: doneDocs.length, ...part(perDay.donations) },
+    openByGroup: perGroup(openGroupRows),
+    availableByGroup: perGroup(readyGroupRows),
     districts: {
       covered: districtIds.filter((id): id is string => typeof id === "string" && !!geoService.district(id)).sort((a, b) => Number(a) - Number(b)),
       total: geoService.districts().length,
