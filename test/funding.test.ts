@@ -161,9 +161,29 @@ describe("funding list", () => {
     assert.equal(res.status, 200);
     assert.equal(res.body.meta.total, 2);
     assert.equal(res.body.meta.totalAmount, 2000);
+    // both were paid back in 1970, so nothing this month
+    assert.equal(res.body.meta.monthAmount, 0);
     assert.equal(res.body.data[0].name, "Mitu");
     assert.equal(res.body.data[0].email, undefined);
     assert.equal((await api.request("GET", "/api/fundings")).status, 401);
+  });
+});
+
+describe("monthly amount", () => {
+  test("counts only fundings paid since the 1st of this month in dhaka", async () => {
+    const fundings = api.db.collection("fundings");
+    const { dhakaDate, dhakaDayStart } = await import("../src/app/utils/dates.js");
+    const monthStart = dhakaDayStart(`${dhakaDate().slice(0, 7)}-01`).getTime();
+    const base = { userId: (await api.as("donor"))._id, name: "N", email: "e@x.com", currency: "BDT", status: "paid" };
+    await fundings.insertMany([
+      { ...base, amount: 700, tranId: "M1", createdAt: new Date(monthStart + 1000), paidAt: new Date(monthStart + 60000) },
+      { ...base, amount: 300, tranId: "M2", createdAt: new Date(Date.now() - 1000), paidAt: new Date() },
+      { ...base, amount: 5000, tranId: "M3", createdAt: new Date(monthStart - 120000), paidAt: new Date(monthStart - 60000) },
+      { ...base, amount: 9999, tranId: "M4", status: "pending", createdAt: new Date() },
+    ]);
+    const { meta } = (await (await api.as("donor")).get("/api/fundings")).body;
+    assert.equal(meta.monthAmount, 1000);
+    assert.equal(meta.totalAmount, 6000);
   });
 });
 
