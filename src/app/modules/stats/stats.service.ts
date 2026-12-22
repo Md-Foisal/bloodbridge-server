@@ -114,6 +114,49 @@ async function dashboardStats(): Promise<DashboardStats> {
   };
 }
 
+// ---- per group numbers shared by /stats/band and /stats/need, so the two never disagree ----
+
+// open right now = pending and the donation time is still ahead (same rule as current=true)
+const openRowsByGroup = async () =>
+  (await requestsCol())
+    .aggregate<Bucket>([{ $match: { status: "pending", ...stillAheadFilter() } }, { $group: { _id: "$bloodGroup", count: { $sum: 1 } } }])
+    .toArray();
+
+// could give blood today: not blocked, "available" on, and 90 days since the last donation (same rule as donor search)
+const readyRowsByGroup = async () =>
+  (await usersCol())
+    .aggregate<Bucket>([
+      {
+        $match: {
+          status: { $ne: "blocked" },
+          available: { $ne: false },
+          $or: [{ lastDonatedAt: { $in: [null, ""] } }, { lastDonatedAt: { $lte: addDays(dhakaDate(), -DONATION_GAP_DAYS) } }],
+        },
+      },
+      { $group: { _id: "$bloodGroup", count: { $sum: 1 } } },
+    ])
+    .toArray();
+
+// what was open at an earlier moment: posted by then, still pending at that time
+// (going by the status history) and its donation time still ahead of that moment
+async function openRowsAt(at: Date): Promise<Bucket[]> {
+  const docs = await (await requestsCol())
+    .find(
+      { createdAt: { $lte: at }, ...(stillAheadFilter(at) as Filter<DonationRequestDoc>) },
+      { projection: { bloodGroup: 1, status: 1, statusHistory: 1 } },
+    )
+    .toArray();
+  const counts = new Map<string, number>();
+  for (const r of docs) {
+    const before = (r.statusHistory ?? []).filter((h) => new Date(h.at).getTime() <= at.getTime());
+    const statusThen = before.length ? before.at(-1)!.status : "pending";
+    if (statusThen === "pending") counts.set(r.bloodGroup, (counts.get(r.bloodGroup) ?? 0) + 1);
+  }
+  return [...counts].map(([_id, count]) => ({ _id, count }));
+}
+
+const countIn = (rows: Bucket[], group: string) => rows.find((r) => r._id === group)?.count ?? 0;
+
 const WEIGHT = { critical: 3, urgent: 2, normal: 1 } as const;
 
 // critical: 2+ critical asks or a big pile; high: any critical or a few asks; normal: the rest
@@ -124,6 +167,8 @@ export function needLevel(criticalCount: number, score: number): NeedLevel {
 }
 
 async function need(): Promise<GroupNeed[]> {
+  const dayAgo = new Date(Date.now() - 24 * 36e5);
+  const [ready, openBefore] = await Promise.all([readyRowsByGroup(), openRowsAt(dayAgo)]);
   const rows = await (await requestsCol())
     .aggregate<{ _id: { bloodGroup: string; urgency: keyof typeof WEIGHT }; count: number }>([
       // "right now" numbers: pending and the donation time has not passed yet
@@ -139,7 +184,16 @@ async function need(): Promise<GroupNeed[]> {
     const urgentCount = count("urgent");
     const openCount = mine.reduce((n, r) => n + r.count, 0);
     const score = criticalCount * WEIGHT.critical + urgentCount * WEIGHT.urgent + (openCount - criticalCount - urgentCount) * WEIGHT.normal;
-    return { bloodGroup, openCount, criticalCount, urgentCount, score, level: needLevel(criticalCount, score) };
+    return {
+      bloodGroup,
+      openCount,
+      criticalCount,
+      urgentCount,
+      score,
+      level: needLevel(criticalCount, score),
+      readyCount: countIn(ready, bloodGroup),
+      openDayAgo: countIn(openBefore, bloodGroup),
+    };
   });
 }
 
@@ -225,23 +279,8 @@ async function band(range: BandRange = "6m"): Promise<StatsBand> {
     users.aggregate<Bucket>([{ $match: activeUsers }, { $group: { _id: "$bloodGroup", count: { $sum: 1 } } }]).toArray(),
     users.distinct("districtId", activeUsers),
     users.countDocuments(activeUsers),
-    // open right now = pending and the donation time is still ahead (same rule as current=true)
-    requests
-      .aggregate<Bucket>([{ $match: { status: "pending", ...stillAheadFilter() } }, { $group: { _id: "$bloodGroup", count: { $sum: 1 } } }])
-      .toArray(),
-    // could give blood today: not blocked, "available" on, and 90 days since the last donation (same rule as donor search)
-    users
-      .aggregate<Bucket>([
-        {
-          $match: {
-            ...activeUsers,
-            available: { $ne: false },
-            $or: [{ lastDonatedAt: { $in: [null, ""] } }, { lastDonatedAt: { $lte: addDays(today, -DONATION_GAP_DAYS) } }],
-          },
-        },
-        { $group: { _id: "$bloodGroup", count: { $sum: 1 } } },
-      ])
-      .toArray(),
+    openRowsByGroup(),
+    readyRowsByGroup(),
   ]);
 
   // a donation counts on the day it was marked done

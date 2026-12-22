@@ -35,10 +35,69 @@ describe("blood need per group", () => {
     assert.equal(res.headers.get("cache-control"), "public, max-age=60, s-maxage=60");
     const byGroup = Object.fromEntries(res.body.data.map((g: { bloodGroup: string }) => [g.bloodGroup, g]));
     assert.equal(res.body.data.length, 8);
-    assert.deepEqual(byGroup["O-"], { bloodGroup: "O-", openCount: 2, criticalCount: 2, urgentCount: 0, score: 6, level: "critical" });
-    assert.deepEqual(byGroup["A+"], { bloodGroup: "A+", openCount: 2, criticalCount: 0, urgentCount: 1, score: 3, level: "high" });
-    assert.deepEqual(byGroup["B+"], { bloodGroup: "B+", openCount: 1, criticalCount: 0, urgentCount: 0, score: 1, level: "normal" });
-    assert.deepEqual(byGroup["AB-"], { bloodGroup: "AB-", openCount: 0, criticalCount: 0, urgentCount: 0, score: 0, level: "normal" });
+    assert.deepEqual(byGroup["O-"], { bloodGroup: "O-", openCount: 2, criticalCount: 2, urgentCount: 0, score: 6, level: "critical", readyCount: 0, openDayAgo: 0 });
+    assert.deepEqual(byGroup["A+"], { bloodGroup: "A+", openCount: 2, criticalCount: 0, urgentCount: 1, score: 3, level: "high", readyCount: 0, openDayAgo: 0 });
+    assert.deepEqual(byGroup["B+"], { bloodGroup: "B+", openCount: 1, criticalCount: 0, urgentCount: 0, score: 1, level: "normal", readyCount: 0, openDayAgo: 0 });
+    assert.deepEqual(byGroup["AB-"], { bloodGroup: "AB-", openCount: 0, criticalCount: 0, urgentCount: 0, score: 0, level: "normal", readyCount: 0, openDayAgo: 0 });
+  });
+});
+
+describe("need: ready donors and the open count a day ago", () => {
+  test("ready matches the band, openDayAgo goes by createdAt, status history and donation date", async () => {
+    const { addDays, dhakaDate } = await import("../src/app/utils/dates.js");
+    await api.requests.deleteMany({});
+    await api.users.deleteMany({});
+    const today = dhakaDate();
+    const h = (hoursAgo: number) => new Date(Date.now() - hoursAgo * 36e5);
+    const owner = await api.as("donor", { bloodGroup: "B-" }); // ready
+    await api.as("donor", { bloodGroup: "B-", lastDonatedAt: addDays(today, -20) }); // resting
+    await api.as("donor", { bloodGroup: "A+", available: false });
+    await api.as("donor", { bloodGroup: "A+" }); // ready
+
+    const later = addDays(today, 3);
+    // open then and now
+    await api.addRequest(owner, { bloodGroup: "B-", createdAt: h(48), donationDate: later });
+    // posted in the last 24 hours: open now, not then
+    await api.addRequest(owner, { bloodGroup: "B-", createdAt: h(5), donationDate: later });
+    await api.addRequest(owner, { bloodGroup: "B-", createdAt: h(2), donationDate: later });
+    // open then, a donor came since: not open now
+    await api.addRequest(owner, {
+      bloodGroup: "A+",
+      createdAt: h(40),
+      donationDate: later,
+      status: "inprogress",
+      statusHistory: [
+        { status: "pending", at: h(40), by: "x" },
+        { status: "inprogress", at: h(3), by: "y" },
+      ],
+    });
+    // taken then, back to pending since: open now, not then
+    await api.addRequest(owner, {
+      bloodGroup: "O-",
+      createdAt: h(50),
+      donationDate: later,
+      statusHistory: [
+        { status: "pending", at: h(50), by: "x" },
+        { status: "inprogress", at: h(30), by: "y" },
+        { status: "pending", at: h(1), by: "x" },
+      ],
+    });
+    // its date was still ahead a day ago, now passed: open then, not now
+    await api.addRequest(owner, { bloodGroup: "AB+", createdAt: h(60), donationDate: today, donationTime: "00:00" });
+    // date passed before the 24 hours: never counted
+    await api.addRequest(owner, { bloodGroup: "AB+", createdAt: h(90), donationDate: addDays(today, -3) });
+
+    const need = (await api.request("GET", "/api/stats/need")).body.data;
+    const of = (key: string) => Object.fromEntries(need.map((g: Record<string, number | string>) => [g.bloodGroup, g[key]]));
+    assert.deepEqual(of("openCount"), { "A+": 0, "A-": 0, "B+": 0, "B-": 3, "AB+": 0, "AB-": 0, "O+": 0, "O-": 1 });
+    assert.deepEqual(of("openDayAgo"), { "A+": 1, "A-": 0, "B+": 0, "B-": 1, "AB+": 1, "AB-": 0, "O+": 0, "O-": 0 });
+    assert.deepEqual(of("readyCount"), { "A+": 1, "A-": 0, "B+": 0, "B-": 1, "AB+": 0, "AB-": 0, "O+": 0, "O-": 0 });
+
+    // the band shows the very same numbers
+    const band = (await api.request("GET", "/api/stats/band")).body.data;
+    const list = (rows: Array<{ bloodGroup: string; count: number }>) => Object.fromEntries(rows.map((g) => [g.bloodGroup, g.count]));
+    assert.deepEqual(list(band.requests.openByGroup), of("openCount"));
+    assert.deepEqual(list(band.donors.availableByGroup), of("readyCount"));
   });
 });
 
