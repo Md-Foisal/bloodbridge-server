@@ -1,0 +1,24 @@
+import { Router } from "express";
+import { auth } from "../../middlewares/auth.js";
+import { validateRequest } from "../../middlewares/validateRequest.js";
+import { requestController } from "./request.controller.js";
+import { createRequestSchema, statusSchema, updateRequestSchema } from "./request.validation.js";
+
+const router = Router();
+
+// public: only pending requests
+router.get("/pending", requestController.pending);
+
+// the fixed paths go before "/:id" so they are not read as an id
+router.get("/mine", auth(), requestController.mine);
+router.get("/mine/recent", auth(), requestController.recent);
+router.get("/", auth("admin", "volunteer"), requestController.all);
+router.post("/", auth(), validateRequest(createRequestSchema), requestController.create);
+
+router.get("/:id", auth(), requestController.details);
+router.patch("/:id", auth(), validateRequest(updateRequestSchema), requestController.update);
+router.delete("/:id", auth(), requestController.remove);
+router.patch("/:id/status", auth(), validateRequest(statusSchema), requestController.changeStatus);
+router.post("/:id/donate", auth(), requestController.donate);
+
+export const RequestRoutes = router;
