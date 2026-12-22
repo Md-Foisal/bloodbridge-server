@@ -1,0 +1,175 @@
+import type { Filter, ObjectId } from "mongodb";
+import { requestsCol } from "../../config/collections.js";
+import type { AuthUser } from "../../middlewares/auth.js";
+import { AppError } from "../../utils/AppError.js";
+import type { RequestStatus } from "../../utils/constants.js";
+import { dhakaDate } from "../../utils/dates.js";
+import { escapeRegex, paged, skipFor, type PageQuery } from "../../utils/pagination.js";
+import { geoService } from "../geo/geo.service.js";
+import type { DonationRequestDoc } from "./request.interface.js";
+import type { CreateRequestInput, UpdateRequestInput } from "./request.validation.js";
+
+const newestFirst = { createdAt: -1 as const, _id: -1 as const };
+
+function location(districtId: string, upazilaId: string) {
+  const place = geoService.resolve(districtId, upazilaId);
+  if (!place.ok) throw new AppError(400, place.error, "INVALID_LOCATION");
+  return {
+    recipientDistrictId: place.district.id,
+    recipientDistrict: place.district.name,
+    recipientUpazilaId: place.upazila.id,
+    recipientUpazila: place.upazila.name,
+  };
+}
+
+async function list(filter: Filter<DonationRequestDoc>, query: PageQuery) {
+  const col = await requestsCol();
+  const [data, total] = await Promise.all([
+    col.find(filter).sort(newestFirst).skip(skipFor(query)).limit(query.limit).toArray(),
+    col.countDocuments(filter),
+  ]);
+  return paged(data, total, query);
+}
+
+async function findOr404(id: ObjectId) {
+  const doc = await (await requestsCol()).findOne({ _id: id });
+  if (!doc) throw new AppError(404, "Donation request not found", "NOT_FOUND");
+  return doc;
+}
+
+const isOwner = (user: AuthUser, doc: DonationRequestDoc) => doc.requesterId.equals(user._id);
+
+function assertOwnerOrAdmin(user: AuthUser, doc: DonationRequestDoc, action: string) {
+  if (user.role !== "admin" && !isOwner(user, doc)) {
+    throw new AppError(403, `Only the requester or an admin can ${action} this request`, "NOT_OWNER");
+  }
+}
+
+async function create(user: AuthUser, input: CreateRequestInput) {
+  const { recipientDistrictId, recipientUpazilaId, ...rest } = input;
+  const now = new Date();
+  const doc: DonationRequestDoc = {
+    requesterId: user._id,
+    requesterName: user.name,
+    requesterEmail: user.email,
+    ...rest,
+    ...location(recipientDistrictId, recipientUpazilaId),
+    status: "pending",
+    statusHistory: [{ status: "pending", at: now, by: user.id }],
+    createdAt: now,
+    updatedAt: now,
+  };
+  const { insertedId } = await (await requestsCol()).insertOne(doc);
+  return { ...doc, _id: insertedId };
+}
+
+const mine = (user: AuthUser, query: PageQuery & { status?: RequestStatus }) =>
+  list({ requesterId: user._id, ...(query.status && { status: query.status }) }, query);
+
+const recent = async (user: AuthUser) =>
+  (await requestsCol()).find({ requesterId: user._id }).sort(newestFirst).limit(3).toArray();
+
+// public page: only pending ones, soonest donation date first is not what people expect here,
+// they want the newest asks on top
+const pending = (query: PageQuery & { bloodGroup?: string; districtId?: string }) =>
+  list(
+    {
+      status: "pending",
+      ...(query.bloodGroup && { bloodGroup: query.bloodGroup as DonationRequestDoc["bloodGroup"] }),
+      ...(query.districtId && { recipientDistrictId: query.districtId }),
+    },
+    query,
+  );
+
+function all(query: PageQuery & { status?: RequestStatus; bloodGroup?: string; districtId?: string; search?: string }) {
+  const filter: Filter<DonationRequestDoc> = {};
+  if (query.status) filter.status = query.status;
+  if (query.bloodGroup) filter.bloodGroup = query.bloodGroup as DonationRequestDoc["bloodGroup"];
+  if (query.districtId) filter.recipientDistrictId = query.districtId;
+  if (query.search) {
+    const re = new RegExp(escapeRegex(query.search), "i");
+    filter.$or = [{ recipientName: re }, { requesterName: re }, { requesterEmail: re }, { hospitalName: re }, { recipientDistrict: re }];
+  }
+  return list(filter, query);
+}
+
+async function update(user: AuthUser, id: ObjectId, input: UpdateRequestInput) {
+  const doc = await findOr404(id);
+  assertOwnerOrAdmin(user, doc, "edit");
+
+  const { recipientDistrictId, recipientUpazilaId, ...rest } = input;
+  if (rest.donationDate && rest.donationDate !== doc.donationDate && rest.donationDate < dhakaDate()) {
+    throw new AppError(400, "Donation date can't be in the past", "VALIDATION_ERROR");
+  }
+  const set: Partial<DonationRequestDoc> = { ...rest, updatedAt: new Date() };
+  if (recipientDistrictId || recipientUpazilaId) {
+    Object.assign(set, location(recipientDistrictId ?? doc.recipientDistrictId, recipientUpazilaId ?? ""));
+  }
+  return (await requestsCol()).findOneAndUpdate({ _id: id }, { $set: set }, { returnDocument: "after" });
+}
+
+async function remove(user: AuthUser, id: ObjectId) {
+  const doc = await findOr404(id);
+  assertOwnerOrAdmin(user, doc, "delete");
+  await (await requestsCol()).deleteOne({ _id: id });
+}
+
+/**
+ * - volunteer and admin: can set any status (they manage every request)
+ * - the requester: only inprogress -> done or canceled (the two buttons on their table)
+ * - anyone else: 403
+ */
+async function changeStatus(user: AuthUser, id: ObjectId, status: RequestStatus) {
+  const doc = await findOr404(id);
+  const manager = user.role === "admin" || user.role === "volunteer";
+
+  if (!manager) {
+    if (!isOwner(user, doc)) {
+      throw new AppError(403, "Only the requester, a volunteer or an admin can change this status", "NOT_OWNER");
+    }
+    if (doc.status !== "inprogress" || (status !== "done" && status !== "canceled")) {
+      throw new AppError(409, "A request can only be marked done or canceled while it is in progress", "BAD_TRANSITION");
+    }
+  }
+  if (doc.status === status) {
+    throw new AppError(409, `This request is already ${status}`, "SAME_STATUS");
+  }
+
+  const now = new Date();
+  const update = {
+    $set: { status, updatedAt: now },
+    $push: { statusHistory: { status, at: now, by: user.id } },
+    // back to pending means nobody is coming any more
+    ...(status === "pending" && { $unset: { donor: "" as const } }),
+  };
+  // the status in the filter stops two people changing it at the same moment
+  const updated = await (await requestsCol()).findOneAndUpdate({ _id: id, status: doc.status }, update, {
+    returnDocument: "after",
+  });
+  if (!updated) throw new AppError(409, "This request was just changed by someone else, reload and try again", "CONFLICT");
+  return updated;
+}
+
+// details page "Donate" button: pending -> inprogress with the logged in user as donor
+async function donate(user: AuthUser, id: ObjectId) {
+  const doc = await findOr404(id);
+  if (isOwner(user, doc)) {
+    throw new AppError(403, "You can't donate to your own request", "OWN_REQUEST");
+  }
+  if (doc.status !== "pending") {
+    throw new AppError(409, "Someone is already donating for this request", "NOT_PENDING");
+  }
+  const now = new Date();
+  const updated = await (await requestsCol()).findOneAndUpdate(
+    { _id: id, status: "pending" },
+    {
+      $set: { status: "inprogress", donor: { id: user.id, name: user.name, email: user.email }, updatedAt: now },
+      $push: { statusHistory: { status: "inprogress", at: now, by: user.id } },
+    },
+    { returnDocument: "after" },
+  );
+  if (!updated) throw new AppError(409, "Someone is already donating for this request", "NOT_PENDING");
+  return updated;
+}
+
+export const requestService = { create, mine, recent, pending, all, findOr404, update, remove, changeStatus, donate };
