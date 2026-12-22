@@ -30,6 +30,9 @@ export const statsController = {
     const { bloodGroup } = parse(coverageQuery, req.query);
     res.set("Cache-Control", MINUTE_CACHE).json({ data: await statsService.coverage(bloodGroup) });
   },
+  async band(_req: Request, res: Response) {
+    res.set("Cache-Control", MINUTE_CACHE).json({ data: await statsService.band() });
+  },
   async dashboard(_req: Request, res: Response) {
     res.json({ data: await statsService.dashboardStats() });
   },
