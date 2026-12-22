@@ -1,5 +1,5 @@
-import type { Filter, ObjectId } from "mongodb";
-import { requestsCol } from "../../config/collections.js";
+import { ObjectId, type Filter } from "mongodb";
+import { requestsCol, usersCol } from "../../config/collections.js";
 import type { AuthUser } from "../../middlewares/auth.js";
 import { AppError } from "../../utils/AppError.js";
 import type { RequestStatus } from "../../utils/constants.js";
@@ -114,6 +114,16 @@ async function remove(user: AuthUser, id: ObjectId) {
   await (await requestsCol()).deleteOne({ _id: id });
 }
 
+// a finished donation moves the donor's last donation date forward (never back, never into the future)
+async function recordDonation(donorId: string, donationDate: string) {
+  if (!ObjectId.isValid(donorId)) return;
+  const date = donationDate < dhakaDate() ? donationDate : dhakaDate();
+  await (await usersCol()).updateOne(
+    { _id: new ObjectId(donorId), $or: [{ lastDonatedAt: null }, { lastDonatedAt: { $exists: false } }, { lastDonatedAt: { $lt: date } }] },
+    { $set: { lastDonatedAt: date, updatedAt: new Date() } },
+  );
+}
+
 /**
  * - volunteer and admin: can set any status (they manage every request)
  * - the requester: only inprogress -> done or canceled (the two buttons on their table)
@@ -147,6 +157,7 @@ async function changeStatus(user: AuthUser, id: ObjectId, status: RequestStatus)
     returnDocument: "after",
   });
   if (!updated) throw new AppError(409, "This request was just changed by someone else, reload and try again", "CONFLICT");
+  if (status === "done" && updated.donor) await recordDonation(updated.donor.id, updated.donationDate);
   return updated;
 }
 
