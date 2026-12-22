@@ -8,7 +8,7 @@ before(async () => {
 });
 after(() => api.stop());
 
-type Note = { type: string; title: string; body: string; link: string; read: boolean };
+type Note = { _id: string; type: string; title: string; body: string; link: string; read: boolean };
 const notes = async (user: { get: (p: string) => Promise<{ body: { data: Note[]; meta: { unread: number } } }> }) =>
   (await user.get("/api/notifications")).body;
 
@@ -89,7 +89,7 @@ describe("notification endpoints", () => {
   test("mark one read, then all; only your own", async () => {
     const user = await userWithNotes(3);
     const stranger = await api.as("donor");
-    const [first] = (await notes(user)).data as Array<Note & { _id: string }>;
+    const [first] = (await notes(user)).data;
 
     const forbidden = await stranger.patch(`/api/notifications/${first._id}/read`);
     assert.equal(forbidden.status, 403);
@@ -115,7 +115,7 @@ describe("notification endpoints", () => {
     const admin = await api.as("admin");
     const user = await api.as("donor");
     await admin.patch(`/api/admin/users/${user.id}/status`, { status: "blocked" });
-    const { data } = (await notes(user)) as { data: Array<Note & { _id: string }> };
+    const { data } = (await notes(user));
     assert.equal(data[0].type, "account_blocked");
     assert.equal((await user.patch(`/api/notifications/${data[0]._id}/read`)).status, 200);
     assert.equal((await user.patch("/api/notifications/read-all")).status, 200);
