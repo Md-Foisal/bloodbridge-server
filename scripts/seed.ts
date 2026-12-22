@@ -102,6 +102,7 @@ async function createUsers(db: Db) {
       image: `https://randomuser.me/api/portraits/${person.gender}/${(i * 7 + 3) % 99}.jpg`,
       role,
       status: "active",
+      available: true,
       bloodGroup: person.bloodGroup,
       districtId: district.id,
       district: district.name,
@@ -125,6 +126,8 @@ async function createUsers(db: Db) {
   // two people got blocked by the admin at some point
   userDocs[3 + 12].status = "blocked";
   userDocs[3 + 31].status = "blocked";
+  // and three switched "available to donate" off
+  for (const i of [3 + 7, 3 + 19, 3 + 27]) Object.assign(userDocs[i], { available: false });
 
   await db.collection("user").insertMany(userDocs);
   await db.collection("account").insertMany(accountDocs);
@@ -174,9 +177,8 @@ function createRequests(users: SeedUser[]) {
     const history: StatusChange[] = [{ status: "pending", at: createdAt, by: requester._id.toHexString() }];
     let donor: DonationRequestDoc["donor"];
     if (status !== "pending") {
-      const sameGroup = users.filter((u) => u.person.bloodGroup === bloodGroup && !u._id.equals(requester._id) && u.role !== "admin");
-      // the demo donor has helped a few people too
-      const helper = i % 9 === 1 && requester !== demoDonor ? demoDonor : sameGroup.length ? pick(sameGroup) : pick(users.slice(3));
+      const sameGroup = users.filter((u) => u.person.bloodGroup === bloodGroup && !u._id.equals(requester._id) && u.role === "donor" && u !== demoDonor);
+      const helper = sameGroup.length ? pick(sameGroup) : pick(users.slice(3));
       donor = { id: helper._id.toHexString(), name: helper.name, email: helper.email };
       const accepted = new Date(Math.min(createdAt.getTime() + between(1, 20) * HOUR, Date.now() - HOUR));
       history.push({ status: "inprogress", at: accepted, by: helper._id.toHexString() });
@@ -208,7 +210,37 @@ function createRequests(users: SeedUser[]) {
       updatedAt: history.at(-1)!.at,
     };
   });
+  giveDonationHistory(list, users);
   return list.map((r) => ({ ...r, seed: true }));
+}
+
+// the demo donor and a few regulars get a real donation history, so the profile
+// timeline and every badge have something to show
+function giveDonationHistory(list: DonationRequestDoc[], users: SeedUser[]) {
+  const demoDonor = users[2];
+  const setDonor = (r: DonationRequestDoc, user: SeedUser) => {
+    r.donor = { id: user._id.toHexString(), name: user.name, email: user.email };
+    r.bloodGroup = user.person.bloodGroup;
+    const accepted = r.statusHistory.find((h) => h.status === "inprogress");
+    if (accepted) accepted.by = user._id.toHexString();
+  };
+
+  const notMine = (r: DonationRequestDoc) => !r.requesterId.equals(demoDonor._id);
+  const done = list.filter((r) => r.status === "done" && notMine(r)).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  // newest, oldest and three in between: two different 90 day windows for the "Regular" badge
+  const n = done.length;
+  const demoDone = [...new Set([0, Math.floor(n / 4), Math.floor(n / 2), Math.floor((3 * n) / 4), n - 1])].map((i) => done[i]);
+  demoDone.forEach((r, i) => {
+    setDonor(r, demoDonor);
+    if (i === 1 || i === 3) r.urgency = "critical";
+  });
+  const open = list.find((r) => r.status === "inprogress" && notMine(r));
+  if (open) setDonor(open, demoDonor);
+
+  // three regulars with 4, 3 and 3 donations
+  const rest = done.filter((r) => !demoDone.includes(r));
+  const regulars = [users[3 + 4], users[3 + 10], users[3 + 20]];
+  rest.slice(0, 10).forEach((r, i) => setDonor(r, regulars[i < 4 ? 0 : i < 7 ? 1 : 2]));
 }
 
 function createFundings(users: SeedUser[]) {
@@ -251,9 +283,9 @@ async function setLastDonations(db: Db, users: SeedUser[], requests: DonationReq
     const id = user._id.toHexString();
     if (!last.has(id) && i >= 3 && rnd() < 0.5) last.set(id, addDays(today, -between(10, 180)));
   }
-  // the demo donor gave blood 40 days ago, so the profile shows the countdown
+  // fallback in case the demo donor finished nothing: gave blood 40 days ago
   const demo = users[2]._id.toHexString();
-  if (!last.has(demo) || last.get(demo)! < addDays(today, -89)) last.set(demo, addDays(today, -40));
+  if (!last.has(demo)) last.set(demo, addDays(today, -40));
 
   await Promise.all(
     [...last].map(([id, date]) => db.collection("user").updateOne({ _id: new ObjectId(id) }, { $set: { lastDonatedAt: date } })),
