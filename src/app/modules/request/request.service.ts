@@ -3,7 +3,7 @@ import { requestsCol, usersCol } from "../../config/collections.js";
 import type { AuthUser } from "../../middlewares/auth.js";
 import { AppError } from "../../utils/AppError.js";
 import { URGENCIES, type RequestStatus, type Urgency } from "../../utils/constants.js";
-import { dhakaDate, readableDateTime } from "../../utils/dates.js";
+import { dhakaDate, readableDateTime, stillAheadFilter } from "../../utils/dates.js";
 import { escapeRegex, paged, skipFor, type PageQuery } from "../../utils/pagination.js";
 import { geoService } from "../geo/geo.service.js";
 import { notificationService } from "../notification/notification.service.js";
@@ -79,9 +79,11 @@ const recent = async (user: AuthUser) =>
 
 // public page: only pending ones. critical first, then urgent, then normal,
 // and inside each the one whose donation time comes first
-async function pending(query: PageQuery & { bloodGroup?: string; districtId?: string; urgency?: Urgency }) {
+async function pending(query: PageQuery & { bloodGroup?: string; districtId?: string; urgency?: Urgency; current?: boolean }) {
   const filter: Filter<DonationRequestDoc> = {
     status: "pending",
+    // for the map: only blood that is still needed, not asks whose time has passed
+    ...(query.current && { $and: [stillAheadFilter() as Filter<DonationRequestDoc>] }),
     ...(query.bloodGroup && { bloodGroup: query.bloodGroup as DonationRequestDoc["bloodGroup"] }),
     ...(query.districtId && { recipientDistrictId: query.districtId }),
     ...urgencyMatch(query.urgency),

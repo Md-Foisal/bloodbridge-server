@@ -24,6 +24,22 @@ export function addMonths(yyyyMm: string, months: number) {
   return d.toISOString().slice(0, 7);
 }
 
+// "HH:mm" right now on a dhaka clock
+export const dhakaTime = (at: Date | number = Date.now()) => new Date(Number(at) + DHAKA_OFFSET_MS).toISOString().slice(11, 16);
+
+// mongo filter: the donation date + time is still ahead in dhaka time.
+// no time saved -> it counts until the end of that day
+export function stillAheadFilter(at: Date | number = Date.now()) {
+  const today = dhakaDate(at);
+  const now = dhakaTime(at);
+  return {
+    $or: [
+      { donationDate: { $gt: today } },
+      { donationDate: today, $or: [{ donationTime: { $gt: now } }, { donationTime: { $in: ["", null] } }] },
+    ],
+  };
+}
+
 // a donor can give whole blood again 90 days after the last donation
 export const DONATION_GAP_DAYS = 90;
 export const nextEligibleDate = (lastDonatedAt?: string | null) => (lastDonatedAt ? addDays(lastDonatedAt, DONATION_GAP_DAYS) : null);

@@ -58,7 +58,11 @@ export const urgencyFilter = optionalQuery(z.enum(URGENCIES, { error: "Unknown u
 
 export const mineQuerySchema = pageQuerySchema.extend({ status: statusFilter, urgency: urgencyFilter });
 
+// ?current=true -> only the ones whose donation time is still ahead
+const flag = optionalQuery(z.enum(["true", "false", "1", "0"], { error: "current must be true or false" })).transform((v) => v === "true" || v === "1");
+
 export const pendingQuerySchema = pageQuerySchema.extend({
+  current: flag,
   bloodGroup: bloodGroupQuery,
   districtId: optionalQuery(geoId),
   urgency: urgencyFilter,
