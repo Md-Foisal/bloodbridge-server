@@ -8,4 +8,6 @@ export interface PublicDonor {
   bloodGroup: BloodGroup | null;
   district: string | null;
   upazila: string | null;
+  eligible: boolean;
+  nextEligibleAt: string | null;
 }
