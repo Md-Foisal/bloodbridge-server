@@ -1,0 +1,119 @@
+# BloodBridge Server
+
+The REST API behind BloodBridge, a blood donation platform for Bangladesh. People sign up as donors, post blood requests for a patient, and others nearby with the right blood group can say "I'll donate". Volunteers and admins keep the requests moving, and anyone can give a small fund to the organisation through SSLCommerz.
+
+The site itself (Next.js) lives in a separate repository. Login is done there with Better Auth, this server only checks the JWT it hands out.
+
+- Live API: https://LIVE_API_URL_HERE
+- Live site: https://LIVE_SITE_URL_HERE
+
+The name comes from `SITE_NAME` in `.env` (see `src/app/config`), so it shows up in the root route, the payment page and the chatbot.
+
+## Features
+
+- **Roles**: donor (default on sign up), volunteer and admin. The role and the blocked status are read from the database on every request, never from the token, so a block or a role change works at once.
+- **Donation requests**: create, edit, delete, filter by status, pagination. The donor dashboard gets its 3 latest requests, admins and volunteers see everyone's.
+- **Status flow**: `pending` → `inprogress` when someone clicks Donate on the details page (their name and email are saved on the request) → `done` or `canceled` by the requester. Volunteers can only change the status. Admins can do everything.
+- **Blocked users** can still log in and look around, but every write (new request, donate, profile edit, payment) is refused.
+- **Donor search** by blood group, district and upazila. Emails are never shown publicly.
+- **All 64 districts and 497 upazilas** of Bangladesh, from [bangladesh-geocode](https://github.com/nuhil/bangladesh-geocode). Locations are checked on the server too (an upazila must belong to the chosen district).
+- **Funding with SSLCommerz** (sandbox): the server opens the payment session, and when SSLCommerz posts back it asks SSLCommerz's validation API about the `val_id` and checks the transaction id, amount and currency before marking it paid. A faked success form does nothing.
+- **Dashboard stats**: total donors, total funding, total requests, requests per status and blood group, and daily (14 days), weekly (8 weeks) and monthly (6 months) charts, all grouped in Dhaka time with MongoDB aggregation.
+- **AI chatbot** with Google Gemini. Answers stream back as plain text. It only talks about blood donation and always tells people to see a doctor for personal medical advice.
+- **Contact form** messages saved for the admin.
+- Validation with zod on every input, the same error shape everywhere, rate limits on chat, contact and checkout, security headers, CORS only for the site.
+
+## API
+
+All routes start with `/api`. Lists come back as `{ data, meta: { page, limit, total, pages } }`, single items as `{ data }`, errors as `{ success: false, message, code, errors? }`.
+
+| Method | Route | Who |
+| --- | --- | --- |
+| GET | `/geo/districts` | public |
+| GET | `/geo/upazilas?districtId=` | public |
+| GET | `/requests/pending?page&limit&bloodGroup&districtId` | public |
+| GET | `/donors/search?bloodGroup&districtId&upazilaId` | public |
+| GET | `/stats/public` | public |
+| POST | `/contact` | public |
+| POST | `/chat` | public (streamed text) |
+| GET / PATCH | `/users/me` | logged in |
+| POST | `/requests` | logged in, active |
+| GET | `/requests/mine?status&page&limit` | logged in |
+| GET | `/requests/mine/recent` | logged in |
+| GET | `/requests/:id` | logged in |
+| PATCH / DELETE | `/requests/:id` | requester or admin |
+| PATCH | `/requests/:id/status` | requester (inprogress → done/canceled), volunteer, admin |
+| POST | `/requests/:id/donate` | logged in, active, not the requester |
+| GET | `/fundings?page&limit` | logged in |
+| POST | `/fundings/checkout` | logged in, active |
+| POST | `/fundings/ssl/success`, `/fail`, `/cancel`, `/ipn` | SSLCommerz |
+| GET | `/requests?status&search&bloodGroup&districtId&page&limit` | volunteer, admin |
+| GET | `/stats/dashboard` | volunteer, admin |
+| GET | `/admin/users?status&role&search&page&limit` | admin |
+| PATCH | `/admin/users/:id/status`, `/admin/users/:id/role` | admin |
+| GET | `/contact` | admin |
+
+## How a private request is checked
+
+```
+request
+  → securityHeaders, cors (CLIENT_URL only), express.json, rate limit
+  → auth(...roles)
+       1. "Authorization: Bearer <token>" missing            → 401
+       2. signature / issuer / audience / expiry checked
+          with the site's public keys (CLIENT_URL/api/auth/jwks) → 401 if bad
+       3. user loaded from the "user" collection by id       → 401 if gone
+       4. role not allowed for this route                    → 403
+       5. blocked and the method is not GET                  → 403 BLOCKED
+  → validateRequest(zod schema)                              → 400 with field errors
+  → controller → service (owner checks: 403 NOT_OWNER)
+  → globalErrorHandler turns any error into JSON
+```
+
+## Folder structure
+
+```
+src/
+  app.ts            express app (middlewares + routes)
+  server.ts         local server on PORT
+  index.ts          export for vercel
+  app/
+    config/         env, mongodb connection, collections
+    middlewares/    auth, validateRequest, rate limits, headers, errors
+    routes/         puts every module under /api
+    modules/
+      geo/ user/ request/ donor/ funding/ stats/ admin/ contact/ chat/
+        <name>.route.ts  .controller.ts  .service.ts  .validation.ts  .interface.ts
+    utils/          AppError, pagination, dates, zod helpers
+scripts/            make-admin, seed
+test/               node:test with an in-memory mongodb
+```
+
+## Run it locally
+
+```bash
+npm install
+cp .env.example .env      # fill MONGODB_URI, CLIENT_URL, the SSLCommerz store and the Gemini key
+npm run dev               # http://localhost:5000
+```
+
+- `npm test` runs the tests against an in-memory MongoDB (no `.env` needed, outside calls are faked)
+- `npm run typecheck`
+- `npm run seed` fills the database with demo users, requests and fundings
+- `npm run make-admin -- someone@mail.com` makes an existing account admin
+
+Missing keys don't crash the server: the routes that need them answer with a clear 503 until they are set.
+
+## Deploy
+
+Vercel picks up the Express app from `src/index.ts` with no extra config. Add the same variables as `.env.example` in the project settings, with `CLIENT_URL` set to the live site and `SERVER_URL` set to the live API (SSLCommerz posts back there).
+
+## npm packages
+
+- express 5, cors, express-rate-limit
+- mongodb (official driver)
+- jose (verifies the Better Auth JWT with the site's JWKS)
+- zod 4 (validation)
+- @google/genai (Gemini chatbot)
+- dotenv
+- dev: typescript, tsx, mongodb-memory-server-core, @types/*
