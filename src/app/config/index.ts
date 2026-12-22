@@ -46,7 +46,7 @@ export const config = {
       return env("GEMINI_API_KEY");
     },
     get model() {
-      return env("GEMINI_MODEL") || "gemini-2.5-flash";
+      return env("GEMINI_MODEL") || "gemini-3.5-flash-lite";
     },
   },
 };
