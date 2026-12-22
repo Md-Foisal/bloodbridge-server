@@ -49,18 +49,24 @@ export interface DistrictCoverage {
 
 type Monthly = Array<{ month: string; count: number }>; // 6, oldest first, this month last
 
+export const BAND_RANGES = ["7d", "6m", "all"] as const;
+export type BandRange = (typeof BAND_RANGES)[number];
+
+// key is "yyyy-mm-dd" for 7d and "yyyy-mm" for 6m and all
+type Series = Array<{ key: string; count: number }>;
+type Counts = { total: number; thisMonth: number; lastMonth: number; thisWeek: number; monthly: Monthly; series: Series };
+
 // everything the home page stats band needs in one call
 export interface StatsBand {
-  donors: { total: number; thisMonth: number; thisWeek: number; monthly: Monthly; byGroup: Array<{ bloodGroup: BloodGroup; count: number }> };
-  requests: {
-    total: number;
-    thisMonth: number;
-    thisWeek: number;
-    monthly: Monthly;
+  range: BandRange;
+  unit: "day" | "month";
+  lastMonth: string; // "yyyy-mm" of the month before this one, for "vs November"
+  donors: Counts & { byGroup: Array<{ bloodGroup: BloodGroup; count: number }> };
+  requests: Counts & {
     open: number; // pending and the donation time is still ahead
     byStatus: { pending: number; inprogress: number; done: number; canceled: number };
   };
-  donations: { total: number; thisMonth: number; thisWeek: number; monthly: Monthly };
+  donations: Counts;
   districts: { covered: string[]; total: number };
   updatedAt: Date;
 }

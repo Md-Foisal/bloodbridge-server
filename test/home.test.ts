@@ -235,6 +235,63 @@ describe("stats band", () => {
     assert.ok(Math.abs(Date.parse(b.updatedAt) - Date.now()) < 60000);
     // same donor count as /stats/public
     assert.equal((await api.request("GET", "/api/stats/public")).body.data.donors, b.donors.total);
+
+    // the month before this one, for "vs November"
+    assert.equal(b.range, "6m");
+    assert.equal(b.unit, "month");
+    assert.equal(b.lastMonth, addMonths(month, -1));
+    assert.deepEqual([b.donors.lastMonth, b.requests.lastMonth, b.donations.lastMonth], [0, 2, 1]);
+    // 6m series is the monthly list with key instead of month
+    for (const part of [b.donors, b.requests, b.donations])
+      assert.deepEqual(part.series, part.monthly.map((m: { month: string; count: number }) => ({ key: m.month, count: m.count })));
+  });
+
+  test("range=7d gives a point a day, range=all goes back to the first record", async () => {
+    const { addDays, addMonths, dhakaDate, dhakaDayStart } = await import("../src/app/utils/dates.js");
+    await api.requests.deleteMany({});
+    await api.users.deleteMany({});
+    const today = dhakaDate();
+    const month = today.slice(0, 7);
+    const onDay = (back: number) => new Date(dhakaDayStart(addDays(today, -back)).getTime() + 12 * 36e5);
+    const oldest = new Date(dhakaDayStart(`${addMonths(month, -9)}-01`).getTime() + 12 * 36e5);
+
+    const a = await api.as("donor", { createdAt: onDay(0) });
+    await api.as("donor", { createdAt: onDay(3) });
+    await api.as("donor", { createdAt: onDay(10) }); // outside the 7 days
+    await api.as("donor", { createdAt: oldest });
+    await api.addRequest(a, { createdAt: onDay(1) });
+    await api.addRequest(a, { createdAt: onDay(1) });
+    await api.addRequest(a, { createdAt: onDay(6) });
+    await api.addRequest(a, {
+      createdAt: onDay(5),
+      status: "done",
+      statusHistory: [{ status: "done", at: onDay(2), by: "x" }],
+    });
+
+    const week = (await api.request("GET", "/api/stats/band?range=7d")).body.data;
+    assert.equal(week.range, "7d");
+    assert.equal(week.unit, "day");
+    const days = Array.from({ length: 7 }, (_, i) => addDays(today, i - 6));
+    assert.deepEqual(week.donors.series.map((p: { key: string }) => p.key), days);
+    const counts = (series: Array<{ count: number }>) => series.map((p) => p.count);
+    assert.deepEqual(counts(week.donors.series), [0, 0, 0, 1, 0, 0, 1]);
+    assert.deepEqual(counts(week.requests.series), [1, 1, 0, 0, 0, 2, 0]);
+    assert.deepEqual(counts(week.donations.series), [0, 0, 0, 0, 1, 0, 0]);
+    assert.equal(week.donors.thisWeek, 2);
+    assert.equal(week.requests.thisWeek, 4);
+    // totals and the 6 month list stay the same whatever the range
+    assert.equal(week.donors.total, 4);
+    assert.equal(week.donors.monthly.length, 6);
+
+    const all = (await api.request("GET", "/api/stats/band?range=all")).body.data;
+    assert.equal(all.unit, "month");
+    assert.equal(all.donors.series.length, 10);
+    assert.equal(all.donors.series[0].key, addMonths(month, -9));
+    assert.equal(all.donors.series.at(-1).key, month);
+    assert.equal(all.requests.series.length, 10, "every part uses the same months");
+    assert.equal(counts(all.donors.series).reduce((n, c) => n + c, 0), 4);
+
+    assert.equal((await api.request("GET", "/api/stats/band?range=1y")).status, 400);
   });
 
   test("/stats/public keeps its fields", async () => {

@@ -3,12 +3,14 @@ import { z } from "zod";
 import { parse } from "../../utils/parse.js";
 import { bloodGroupQuery } from "../../utils/zod.js";
 import { statsService } from "./stats.service.js";
+import { BAND_RANGES } from "./stats.interface.js";
 
 // fine if the home page numbers are a minute old
 const MINUTE_CACHE = "public, max-age=60, s-maxage=60";
 
 const facesQuery = z.object({ limit: z.coerce.number().int().min(1).max(8).catch(5).default(5) });
 const coverageQuery = z.object({ bloodGroup: bloodGroupQuery });
+const bandQuery = z.object({ range: z.enum(BAND_RANGES).default("6m") });
 const activityQuery = z.object({ limit: z.coerce.number().int().min(1).max(20).catch(8).default(8) });
 
 export const statsController = {
@@ -30,8 +32,9 @@ export const statsController = {
     const { bloodGroup } = parse(coverageQuery, req.query);
     res.set("Cache-Control", MINUTE_CACHE).json({ data: await statsService.coverage(bloodGroup) });
   },
-  async band(_req: Request, res: Response) {
-    res.set("Cache-Control", MINUTE_CACHE).json({ data: await statsService.band() });
+  async band(req: Request, res: Response) {
+    const { range } = parse(bandQuery, req.query);
+    res.set("Cache-Control", MINUTE_CACHE).json({ data: await statsService.band(range) });
   },
   async dashboard(_req: Request, res: Response) {
     res.json({ data: await statsService.dashboardStats() });

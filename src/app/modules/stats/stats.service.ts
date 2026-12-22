@@ -6,7 +6,7 @@ import { BLOOD_GROUPS, REQUEST_STATUSES, TIME_ZONE } from "../../utils/constants
 import { addDays, addMonths, dhakaDate, dhakaDayStart, mondayOf, stillAheadFilter } from "../../utils/dates.js";
 import type { BloodGroup } from "../../utils/constants.js";
 import { geoService } from "../geo/geo.service.js";
-import type { ActivityEvent, DistrictCoverage, StatsBand, DashboardStats, GroupNeed, NeedLevel, PublicStats } from "./stats.interface.js";
+import type { ActivityEvent, BandRange, DistrictCoverage, StatsBand, DashboardStats, GroupNeed, NeedLevel, PublicStats } from "./stats.interface.js";
 
 type Bucket = { _id: string; count: number };
 
@@ -199,61 +199,71 @@ async function coverage(bloodGroup?: BloodGroup): Promise<DistrictCoverage[]> {
   return rows.map((r) => ({ districtId: r._id, donors: r.donors }));
 }
 
-// the home page band: totals, 6 month series, breakdowns and which districts have donors
-async function band(): Promise<StatsBand> {
+// the home page band: totals, a series for the chosen range, breakdowns and which districts have donors
+// 7d = one point a day for the last 7 days, 6m = last 6 months, all = every month since the first record
+async function band(range: BandRange = "6m"): Promise<StatsBand> {
   const today = dhakaDate();
   const thisMonth = today.slice(0, 7);
-  const months = Array.from({ length: MONTHS }, (_, i) => addMonths(thisMonth, i - (MONTHS - 1)));
-  const from = dhakaDayStart(`${months[0]}-01`);
-  const weekFrom = dhakaDayStart(addDays(today, -6));
-  const byMonth = { $dateToString: { date: "$createdAt", format: "%Y-%m", timezone: TIME_ZONE } };
+  const lastMonth = addMonths(thisMonth, -1);
+  const byDay = { $dateToString: { date: "$createdAt", format: "%Y-%m-%d", timezone: TIME_ZONE } };
 
   const [users, requests] = await Promise.all([usersCol(), requestsCol()]);
   const activeUsers = { status: { $ne: "blocked" as const } };
-  const [joined, posted, doneDocs, statusRows, openNow, groupRows, districtIds, donors, weekJoined, weekPosted] = await Promise.all([
-    users.aggregate<Bucket>([{ $match: { ...activeUsers, createdAt: { $gte: from } } }, { $group: { _id: byMonth, count: { $sum: 1 } } }]).toArray(),
-    requests.aggregate<Bucket>([{ $match: { createdAt: { $gte: from } } }, { $group: { _id: byMonth, count: { $sum: 1 } } }]).toArray(),
+  const [joinedDays, postedDays, doneDocs, statusRows, openNow, groupRows, districtIds, donors] = await Promise.all([
+    users.aggregate<Bucket>([{ $match: { ...activeUsers, createdAt: { $exists: true } } }, { $group: { _id: byDay, count: { $sum: 1 } } }]).toArray(),
+    requests.aggregate<Bucket>([{ $group: { _id: byDay, count: { $sum: 1 } } }]).toArray(),
     requests.find({ status: "done" }, { projection: { statusHistory: 1, updatedAt: 1 } }).toArray(),
     requests.aggregate<Bucket>([{ $group: { _id: "$status", count: { $sum: 1 } } }]).toArray(),
     requests.countDocuments({ status: "pending", ...(stillAheadFilter() as Filter<DonationRequestDoc>) }),
     users.aggregate<Bucket>([{ $match: activeUsers }, { $group: { _id: "$bloodGroup", count: { $sum: 1 } } }]).toArray(),
     users.distinct("districtId", activeUsers),
     users.countDocuments(activeUsers),
-    users.countDocuments({ ...activeUsers, createdAt: { $gte: weekFrom } }),
-    requests.countDocuments({ createdAt: { $gte: weekFrom } }),
   ]);
 
-  // a donation counts in the month it was marked done
-  const doneAt = doneDocs.map((r) => new Date(r.statusHistory?.filter((h) => h.status === "done").at(-1)?.at ?? r.updatedAt));
-  const doneBuckets: Bucket[] = months.map((month) => ({ _id: month, count: doneAt.filter((d) => dhakaDate(d).startsWith(month)).length }));
-  const monthly = (buckets: Bucket[]) => fill(months, buckets).map(({ key, count }) => ({ month: key, count }));
+  // a donation counts on the day it was marked done
+  const doneDays = new Map<string, number>();
+  for (const r of doneDocs) {
+    const day = dhakaDate(new Date(r.statusHistory?.filter((h) => h.status === "done").at(-1)?.at ?? r.updatedAt));
+    doneDays.set(day, (doneDays.get(day) ?? 0) + 1);
+  }
+  const toMap = (rows: Bucket[]) => new Map(rows.filter((r) => r._id).map((r) => [r._id, r.count]));
+  const perDay = { donors: toMap(joinedDays), requests: toMap(postedDays), donations: doneDays };
+
+  // all the keys for each range, oldest first
+  const sixMonths = Array.from({ length: MONTHS }, (_, i) => addMonths(thisMonth, i - (MONTHS - 1)));
+  const week = Array.from({ length: 7 }, (_, i) => addDays(today, i - 6));
+  const firstDay = [...perDay.donors.keys(), ...perDay.requests.keys(), ...perDay.donations.keys()].sort()[0] ?? today;
+  const allMonths: string[] = [];
+  for (let m = firstDay.slice(0, 7); m <= thisMonth; m = addMonths(m, 1)) allMonths.push(m);
+  const keys = range === "7d" ? week : range === "all" ? allMonths : sixMonths;
+
+  // a key is a day or a month, a day key starts with its month
+  const sum = (days: Map<string, number>, prefix: string) => [...days].reduce((n, [day, c]) => (day.startsWith(prefix) ? n + c : n), 0);
+  const part = (days: Map<string, number>) => ({
+    thisMonth: sum(days, thisMonth),
+    lastMonth: sum(days, lastMonth),
+    thisWeek: week.reduce((n, d) => n + (days.get(d) ?? 0), 0),
+    monthly: sixMonths.map((month) => ({ month, count: sum(days, month) })),
+    series: keys.map((key) => ({ key, count: sum(days, key) })),
+  });
   const statusCount = (s: string) => statusRows.find((r) => r._id === s)?.count ?? 0;
-  const donorsMonthly = monthly(joined);
-  const requestsMonthly = monthly(posted);
-  const donationsMonthly = monthly(doneBuckets);
 
   return {
+    range,
+    unit: range === "7d" ? "day" : "month",
+    lastMonth,
     donors: {
       total: donors,
-      thisMonth: donorsMonthly.at(-1)!.count,
-      thisWeek: weekJoined,
-      monthly: donorsMonthly,
+      ...part(perDay.donors),
       byGroup: fill([...BLOOD_GROUPS], groupRows).map(({ key, count }) => ({ bloodGroup: key as BloodGroup, count })),
     },
     requests: {
       total: statusRows.reduce((n, r) => n + r.count, 0),
-      thisMonth: requestsMonthly.at(-1)!.count,
-      thisWeek: weekPosted,
-      monthly: requestsMonthly,
+      ...part(perDay.requests),
       open: openNow,
       byStatus: { pending: statusCount("pending"), inprogress: statusCount("inprogress"), done: statusCount("done"), canceled: statusCount("canceled") },
     },
-    donations: {
-      total: doneDocs.length,
-      thisMonth: donationsMonthly.at(-1)!.count,
-      thisWeek: doneAt.filter((d) => d >= weekFrom).length,
-      monthly: donationsMonthly,
-    },
+    donations: { total: doneDocs.length, ...part(perDay.donations) },
     districts: {
       covered: districtIds.filter((id): id is string => typeof id === "string" && !!geoService.district(id)).sort((a, b) => Number(a) - Number(b)),
       total: geoService.districts().length,
