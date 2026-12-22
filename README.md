@@ -25,6 +25,9 @@ The name comes from `SITE_NAME` in `.env` (see `src/app/config`), so it shows up
 - **Availability and donation history**: donors can switch "available to donate" off (they move to the end of the search), and the profile lists every donation they made with when they accepted it, for the timeline and badges.
 - **Urgency**: every request is critical, urgent or normal. The public list shows critical ones first, then the nearest donation time.
 - **Notifications**: the requester hears when someone offers to donate, requester and donor hear when a request is done or canceled, and users hear when an admin changes their role or blocks them.
+- **Blood needed now**: a need level (critical, high, normal) for each of the 8 groups, worked out from open requests with critical ones counted heavier.
+- **Recent activity** for the home page: new requests, finished donations and new donors, shown with blood group and district only, never names or emails.
+- **Cover photo**: users can add their own profile cover (an https link) or remove it.
 - **Contact form** messages saved for the admin.
 - Validation with zod on every input, the same error shape everywhere, rate limits on chat, contact and checkout, security headers, CORS only for the site.
 
@@ -39,6 +42,8 @@ All routes start with `/api`. Lists come back as `{ data, meta: { page, limit, t
 | GET | `/requests/pending?page&limit&bloodGroup&districtId&urgency` | public |
 | GET | `/donors/search?bloodGroup&districtId&upazilaId` | public |
 | GET | `/stats/public` | public |
+| GET | `/stats/need` | public (cached 60 s) |
+| GET | `/stats/activity?limit` | public (cached 60 s) |
 | POST | `/contact` | public |
 | POST | `/chat` | public (streamed text) |
 | GET / PATCH | `/users/me` | logged in |
