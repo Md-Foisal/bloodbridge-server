@@ -5,8 +5,5 @@ dist
 !.env.example
 .vercel
 .vercelignore
-CLAUDE.md
-AGENTS.md
-.claude
 *.log
 .DS_Store
