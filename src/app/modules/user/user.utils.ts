@@ -6,6 +6,7 @@ export const toPublicUser = (doc: UserDoc): PublicUser => ({
   name: doc.name,
   email: doc.email,
   image: doc.image ?? null,
+  coverImage: doc.coverImage || null,
   role: doc.role ?? "donor",
   status: doc.status ?? "active",
   bloodGroup: doc.bloodGroup ?? null,

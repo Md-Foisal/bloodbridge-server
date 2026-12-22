@@ -7,6 +7,11 @@ export const updateMeSchema = z
   .object({
     name: z.string().trim().min(2, "Name is too short").max(60, "Name is too long").optional(),
     image: z.url({ protocol: /^https$/, error: "Avatar must be an https image link" }).max(500).optional(),
+    // "" or null removes the cover photo
+    coverImage: z
+      .union([z.literal("").transform(() => null), z.url({ protocol: /^https$/, error: "Cover image must be an https image link" }).max(500)])
+      .nullable()
+      .optional(),
     bloodGroup: bloodGroupSchema.optional(),
     districtId: geoId.optional(),
     upazilaId: geoId.optional(),

@@ -13,7 +13,7 @@ describe("profile", () => {
     const donor = await api.as("donor");
     const { body } = await donor.get("/api/users/me");
     assert.deepEqual(Object.keys(body.data).sort(), [
-      "available", "bloodGroup", "createdAt", "district", "districtId", "donationsCount", "eligible", "email", "id", "image",
+      "available", "bloodGroup", "coverImage", "createdAt", "district", "districtId", "donationsCount", "eligible", "email", "id", "image",
       "lastDonatedAt", "memberSince", "name", "nextEligibleAt", "requestsCreated", "role", "status", "upazila", "upazilaId",
     ]);
     assert.equal(body.data.role, "donor");
@@ -37,6 +37,21 @@ describe("profile", () => {
     assert.equal(res.body.data.upazila, "Debidwar");
     assert.equal(res.body.data.email, donor.doc.email);
     assert.equal(res.body.data.role, "donor");
+  });
+
+  test("cover image: optional https link, null or empty clears it", async () => {
+    const donor = await api.as("donor");
+    assert.equal((await donor.get("/api/users/me")).body.data.coverImage, null);
+    const url = "https://i.ibb.co/abc123/cover.jpg";
+    const set = await donor.patch("/api/users/me", { coverImage: url });
+    assert.equal(set.status, 200);
+    assert.equal(set.body.data.coverImage, url);
+    assert.equal((await donor.patch("/api/users/me", { coverImage: "" })).body.data.coverImage, null);
+    await donor.patch("/api/users/me", { coverImage: url });
+    assert.equal((await donor.patch("/api/users/me", { coverImage: null })).body.data.coverImage, null);
+    for (const bad of ["http://i.ibb.co/x.jpg", "javascript:alert(1)", "not a url", 42]) {
+      assert.equal((await donor.patch("/api/users/me", { coverImage: bad })).status, 400, String(bad));
+    }
   });
 
   test("bad updates are rejected", async () => {

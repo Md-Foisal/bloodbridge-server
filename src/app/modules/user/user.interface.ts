@@ -8,6 +8,7 @@ export interface UserDoc {
   email: string;
   emailVerified?: boolean;
   image?: string | null;
+  coverImage?: string | null; // profile header photo, optional
   role?: Role;
   status?: UserStatus;
   bloodGroup?: BloodGroup;
@@ -27,6 +28,7 @@ export interface PublicUser {
   name: string;
   email: string;
   image: string | null;
+  coverImage: string | null;
   role: Role;
   status: UserStatus;
   bloodGroup: BloodGroup | null;
