@@ -239,13 +239,17 @@ async function band(range: BandRange = "6m"): Promise<StatsBand> {
 
   // a key is a day or a month, a day key starts with its month
   const sum = (days: Map<string, number>, prefix: string) => [...days].reduce((n, [day, c]) => (day.startsWith(prefix) ? n + c : n), 0);
-  const part = (days: Map<string, number>) => ({
-    thisMonth: sum(days, thisMonth),
-    lastMonth: sum(days, lastMonth),
-    thisWeek: week.reduce((n, d) => n + (days.get(d) ?? 0), 0),
-    monthly: sixMonths.map((month) => ({ month, count: sum(days, month) })),
-    series: keys.map((key) => ({ key, count: sum(days, key) })),
-  });
+  const part = (days: Map<string, number>) => {
+    const series = keys.map((key) => ({ key, count: sum(days, key) }));
+    return {
+      thisMonth: sum(days, thisMonth),
+      lastMonth: sum(days, lastMonth),
+      thisWeek: week.reduce((n, d) => n + (days.get(d) ?? 0), 0),
+      monthly: sixMonths.map((month) => ({ month, count: sum(days, month) })),
+      series,
+      rangeCount: series.reduce((n, p) => n + p.count, 0), // added in the chosen range
+    };
+  };
   const statusCount = (s: string) => statusRows.find((r) => r._id === s)?.count ?? 0;
 
   return {

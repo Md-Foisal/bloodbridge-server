@@ -54,7 +54,7 @@ export type BandRange = (typeof BAND_RANGES)[number];
 
 // key is "yyyy-mm-dd" for 7d and "yyyy-mm" for 6m and all
 type Series = Array<{ key: string; count: number }>;
-type Counts = { total: number; thisMonth: number; lastMonth: number; thisWeek: number; monthly: Monthly; series: Series };
+type Counts = { total: number; thisMonth: number; lastMonth: number; thisWeek: number; monthly: Monthly; series: Series; rangeCount: number };
 
 // everything the home page stats band needs in one call
 export interface StatsBand {

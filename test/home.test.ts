@@ -241,6 +241,7 @@ describe("stats band", () => {
     assert.equal(b.unit, "month");
     assert.equal(b.lastMonth, addMonths(month, -1));
     assert.deepEqual([b.donors.lastMonth, b.requests.lastMonth, b.donations.lastMonth], [0, 2, 1]);
+    assert.deepEqual([b.donors.rangeCount, b.requests.rangeCount, b.donations.rangeCount], [2, 5, 1]);
     // 6m series is the monthly list with key instead of month
     for (const part of [b.donors, b.requests, b.donations])
       assert.deepEqual(part.series, part.monthly.map((m: { month: string; count: number }) => ({ key: m.month, count: m.count })));
@@ -291,7 +292,14 @@ describe("stats band", () => {
     assert.equal(all.requests.series.length, 10, "every part uses the same months");
     assert.equal(counts(all.donors.series).reduce((n, c) => n + c, 0), 4);
 
-    assert.equal((await api.request("GET", "/api/stats/band?range=1y")).status, 400);
+    assert.deepEqual([week.donors.rangeCount, week.requests.rangeCount, week.donations.rangeCount], [2, 4, 1]);
+    assert.equal(all.donors.rangeCount, 4);
+
+    // an unknown range falls back to 6m so old links keep working
+    const odd = await api.request("GET", "/api/stats/band?range=1y");
+    assert.equal(odd.status, 200);
+    assert.equal(odd.body.data.range, "6m");
+    assert.equal(odd.body.data.donors.series.length, 6);
   });
 
   test("/stats/public keeps its fields", async () => {

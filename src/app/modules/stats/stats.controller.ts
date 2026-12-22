@@ -10,7 +10,7 @@ const MINUTE_CACHE = "public, max-age=60, s-maxage=60";
 
 const facesQuery = z.object({ limit: z.coerce.number().int().min(1).max(8).catch(5).default(5) });
 const coverageQuery = z.object({ bloodGroup: bloodGroupQuery });
-const bandQuery = z.object({ range: z.enum(BAND_RANGES).default("6m") });
+const bandQuery = z.object({ range: z.enum(BAND_RANGES).catch("6m").default("6m") });
 const activityQuery = z.object({ limit: z.coerce.number().int().min(1).max(20).catch(8).default(8) });
 
 export const statsController = {
