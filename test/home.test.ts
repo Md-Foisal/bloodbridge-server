@@ -91,3 +91,31 @@ describe("activity feed", () => {
     assert.equal((await api.request("GET", "/api/stats/activity?limit=20")).body.data.length, 20);
   });
 });
+
+describe("faces", () => {
+  test("only https photo links of active users, available first, newest first, cached", async () => {
+    await api.users.deleteMany({});
+    const t = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60000);
+    await api.as("donor", { image: "https://i.ibb.co/old.jpg", createdAt: t(100) });
+    await api.as("donor", { image: "https://i.ibb.co/new.jpg", createdAt: t(1) });
+    await api.as("donor", { image: "https://i.ibb.co/off.jpg", createdAt: t(0), available: false });
+    await api.as("donor", { image: "https://i.ibb.co/blocked.jpg", createdAt: t(0), status: "blocked" });
+    await api.as("donor", { image: "http://insecure.example/x.jpg", createdAt: t(0) });
+    await api.as("donor", { image: null, createdAt: t(0) });
+    await api.as("donor", { image: "https://i.ibb.co/new.jpg", createdAt: t(2) });
+
+    const res = await api.request("GET", "/api/stats/faces");
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("cache-control"), "public, max-age=60, s-maxage=60");
+    assert.deepEqual(res.body.data, ["https://i.ibb.co/new.jpg", "https://i.ibb.co/old.jpg", "https://i.ibb.co/off.jpg"]);
+    assert.deepEqual((await api.request("GET", "/api/stats/faces?limit=1")).body.data, ["https://i.ibb.co/new.jpg"]);
+  });
+
+  test("5 by default, at most 8", async () => {
+    await api.users.deleteMany({});
+    for (let i = 0; i < 12; i++) await api.as("donor", { image: `https://i.ibb.co/p${i}.jpg` });
+    assert.equal((await api.request("GET", "/api/stats/faces")).body.data.length, 5);
+    assert.equal((await api.request("GET", "/api/stats/faces?limit=8")).body.data.length, 8);
+    assert.equal((await api.request("GET", "/api/stats/faces?limit=50")).body.data.length, 5);
+  });
+});

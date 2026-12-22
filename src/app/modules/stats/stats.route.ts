@@ -7,6 +7,7 @@ const router = Router();
 router.get("/public", statsController.public);
 router.get("/need", statsController.need);
 router.get("/activity", statsController.activity);
+router.get("/faces", statsController.faces);
 router.get("/dashboard", auth("admin", "volunteer"), statsController.dashboard);
 
 export const StatsRoutes = router;
