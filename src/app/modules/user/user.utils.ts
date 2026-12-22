@@ -1,3 +1,4 @@
+import { isEligible, nextEligibleDate } from "../../utils/dates.js";
 import type { PublicUser, UserDoc } from "./user.interface.js";
 
 export const toPublicUser = (doc: UserDoc): PublicUser => ({
@@ -12,5 +13,8 @@ export const toPublicUser = (doc: UserDoc): PublicUser => ({
   district: doc.district ?? null,
   upazilaId: doc.upazilaId ?? null,
   upazila: doc.upazila ?? null,
+  lastDonatedAt: doc.lastDonatedAt ?? null,
+  nextEligibleAt: nextEligibleDate(doc.lastDonatedAt),
+  eligible: isEligible(doc.lastDonatedAt),
   createdAt: doc.createdAt ?? null,
 });

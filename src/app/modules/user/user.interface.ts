@@ -15,6 +15,7 @@ export interface UserDoc {
   district?: string;
   upazilaId?: string;
   upazila?: string;
+  lastDonatedAt?: string | null; // yyyy-mm-dd
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -32,5 +33,12 @@ export interface PublicUser {
   district: string | null;
   upazilaId: string | null;
   upazila: string | null;
+  lastDonatedAt: string | null;
+  nextEligibleAt: string | null;
+  eligible: boolean;
   createdAt: Date | null;
+}
+
+export interface Me extends PublicUser {
+  donationsCount: number;
 }

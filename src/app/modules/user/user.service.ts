@@ -1,5 +1,5 @@
 import type { ObjectId } from "mongodb";
-import { usersCol } from "../../config/collections.js";
+import { requestsCol, usersCol } from "../../config/collections.js";
 import { AppError } from "../../utils/AppError.js";
 import { geoService } from "../geo/geo.service.js";
 import type { UserDoc } from "./user.interface.js";
@@ -27,4 +27,9 @@ async function updateMe(user: UserDoc, input: UpdateMeInput) {
   return updated;
 }
 
-export const userService = { updateMe };
+// how many requests this person really donated to
+async function donationsCount(userId: string) {
+  return (await requestsCol()).countDocuments({ "donor.id": userId, status: "done" });
+}
+
+export const userService = { updateMe, donationsCount };

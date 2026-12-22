@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { dhakaDate, isRealDate } from "../../utils/dates.js";
 import { bloodGroupSchema, geoId } from "../../utils/zod.js";
 
 // email, role and status are not here on purpose: zod drops them, so they can't be changed
@@ -9,6 +10,14 @@ export const updateMeSchema = z
     bloodGroup: bloodGroupSchema.optional(),
     districtId: geoId.optional(),
     upazilaId: geoId.optional(),
+    // null clears it
+    lastDonatedAt: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, "Last donation date must look like 2026-12-31")
+      .refine(isRealDate, "Last donation date is not a real date")
+      .refine((date) => date <= dhakaDate(), "Last donation date can't be in the future")
+      .nullable()
+      .optional(),
   })
   .refine((body) => Object.values(body).some((v) => v !== undefined), { message: "Nothing to update" })
   .refine((body) => !body.districtId || body.upazilaId, { message: "Pick an upazila for the new district", path: ["upazilaId"] });

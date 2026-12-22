@@ -24,6 +24,14 @@ export function addMonths(yyyyMm: string, months: number) {
   return d.toISOString().slice(0, 7);
 }
 
+// a donor can give whole blood again 90 days after the last donation
+export const DONATION_GAP_DAYS = 90;
+export const nextEligibleDate = (lastDonatedAt?: string | null) => (lastDonatedAt ? addDays(lastDonatedAt, DONATION_GAP_DAYS) : null);
+export const isEligible = (lastDonatedAt?: string | null, today = dhakaDate()) => {
+  const next = nextEligibleDate(lastDonatedAt);
+  return !next || today >= next;
+};
+
 // real calendar date check, "2026-02-30" is not ok
 export function isRealDate(yyyyMmDd: string) {
   const d = new Date(`${yyyyMmDd}T00:00:00Z`);
