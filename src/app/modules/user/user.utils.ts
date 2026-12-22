@@ -16,5 +16,6 @@ export const toPublicUser = (doc: UserDoc): PublicUser => ({
   lastDonatedAt: doc.lastDonatedAt ?? null,
   nextEligibleAt: nextEligibleDate(doc.lastDonatedAt),
   eligible: isEligible(doc.lastDonatedAt),
+  available: doc.available !== false,
   createdAt: doc.createdAt ?? null,
 });

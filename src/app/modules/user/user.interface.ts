@@ -16,6 +16,7 @@ export interface UserDoc {
   upazilaId?: string;
   upazila?: string;
   lastDonatedAt?: string | null; // yyyy-mm-dd
+  available?: boolean; // missing = true
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -36,9 +37,29 @@ export interface PublicUser {
   lastDonatedAt: string | null;
   nextEligibleAt: string | null;
   eligible: boolean;
+  available: boolean;
   createdAt: Date | null;
 }
 
 export interface Me extends PublicUser {
   donationsCount: number;
+  requestsCreated: number;
+  memberSince: Date | null;
+}
+
+// one row of the profile timeline: a request this user donated to
+export interface MyDonation {
+  requestId: string;
+  donationDate: string;
+  donationTime: string;
+  hospitalName: string;
+  recipientDistrict: string;
+  recipientUpazila: string;
+  recipientFirstName: string;
+  bloodGroup: string;
+  urgency: "critical" | "urgent" | "normal";
+  status: "inprogress" | "done";
+  acceptedAt: Date | null;
+  completedAt: Date | null;
+  requestCreatedAt: Date;
 }
