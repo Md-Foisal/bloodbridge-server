@@ -1,0 +1,266 @@
+// fills the database with demo data: 3 demo accounts, 40 donors, 45 donation requests
+// over the last 6 months, 25 paid fundings and a few contact messages.
+//
+//   npm run seed
+//
+// passwords come from .env (SEED_ADMIN_PASSWORD, SEED_VOLUNTEER_PASSWORD, SEED_DONOR_PASSWORD,
+// SEED_MEMBER_PASSWORD) so they never end up in the repo.
+// running it again replaces the old demo data only (everything it made has seed: true),
+// accounts people made themselves are not touched.
+import { ObjectId, type Db } from "mongodb";
+import { closeDb, getDb } from "../src/app/config/db.js";
+import { config } from "../src/app/config/index.js";
+import { geoService } from "../src/app/modules/geo/geo.service.js";
+import type { DonationRequestDoc, StatusChange } from "../src/app/modules/request/request.interface.js";
+import type { Role, RequestStatus } from "../src/app/utils/constants.js";
+import { addDays, dhakaDate, dhakaDayStart } from "../src/app/utils/dates.js";
+import { hashPassword } from "./password.js";
+import { cardTypes, contactMessages, demoPeople, fundAmounts, hospitals, messages, people, recipients, type Person } from "./seed-data.js";
+
+const passwords = {
+  admin: process.env.SEED_ADMIN_PASSWORD,
+  volunteer: process.env.SEED_VOLUNTEER_PASSWORD,
+  donor: process.env.SEED_DONOR_PASSWORD,
+  member: process.env.SEED_MEMBER_PASSWORD,
+};
+const missing = Object.entries(passwords).filter(([, v]) => !v);
+if (missing.length) {
+  console.log(`set these in .env first: ${missing.map(([k]) => `SEED_${k.toUpperCase()}_PASSWORD`).join(", ")}`);
+  process.exit(1);
+}
+
+const slug = config.siteName.toLowerCase().replace(/[^a-z0-9]+/g, "");
+const domain = process.env.SEED_EMAIL_DOMAIN || `${slug}.demo`;
+
+// same numbers every run, so the demo looks the same after a re-seed
+let state = 20261223;
+const rnd = () => (state = (state * 48271) % 2147483647) / 2147483647;
+const pick = <T>(list: readonly T[]) => list[Math.floor(rnd() * list.length)];
+const between = (min: number, max: number) => min + Math.floor(rnd() * (max - min + 1));
+
+const DAY = 864e5;
+const HOUR = 36e5;
+const today = dhakaDate();
+// a moment on a dhaka day, at a given hour
+const at = (date: string, hour: number) => new Date(dhakaDayStart(date).getTime() + hour * HOUR + between(0, 59) * 60000);
+
+const districtByName = new Map(geoService.districts().map((d) => [d.name, d]));
+function place(districtName: string) {
+  const district = districtByName.get(districtName);
+  if (!district) throw new Error(`unknown district ${districtName}`);
+  const upazila = pick(geoService.upazilas(district.id));
+  return { district, upazila };
+}
+
+type SeedUser = { _id: ObjectId; name: string; email: string; person: Person; role: Role };
+
+async function clearOldSeed(db: Db) {
+  const seeded = await db.collection("user").find({ seed: true }, { projection: { _id: 1 } }).toArray();
+  const ids = seeded.map((u) => u._id);
+  await Promise.all([
+    db.collection("user").deleteMany({ seed: true }),
+    db.collection("account").deleteMany({ userId: { $in: ids } }),
+    db.collection("session").deleteMany({ userId: { $in: ids } }),
+    db.collection("donationRequests").deleteMany({ seed: true }),
+    db.collection("fundings").deleteMany({ seed: true }),
+    db.collection("contactMessages").deleteMany({ seed: true }),
+  ]);
+  return ids.length;
+}
+
+async function createUsers(db: Db) {
+  const all: Array<{ person: Person; role: Role; email: string; password: string }> = [
+    { person: demoPeople.admin, role: "admin", email: `admin@${domain}`, password: passwords.admin! },
+    { person: demoPeople.volunteer, role: "volunteer", email: `volunteer@${domain}`, password: passwords.volunteer! },
+    { person: demoPeople.donor, role: "donor", email: `donor@${domain}`, password: passwords.donor! },
+    ...people.map((person) => ({
+      person,
+      role: "donor" as Role,
+      email: `${person.name.toLowerCase().replace(/[^a-z]+/g, ".")}@${domain}`,
+      password: passwords.member!,
+    })),
+  ];
+
+  const taken = await db.collection("user").findOne({ email: { $in: all.map((u) => u.email) } });
+  if (taken) throw new Error(`${taken.email} already belongs to a real account, set SEED_EMAIL_DOMAIN to something else`);
+
+  const users: SeedUser[] = [];
+  const userDocs = [];
+  const accountDocs = [];
+  for (const [i, { person, role, email, password }] of all.entries()) {
+    const _id = new ObjectId();
+    const { district, upazila } = place(person.district);
+    // demo accounts first, the rest joined over the last 6 months
+    const createdAt = i < 3 ? at(addDays(today, -200), 10) : at(addDays(today, -between(150, 195)), between(8, 22));
+    userDocs.push({
+      _id,
+      name: person.name,
+      email,
+      emailVerified: false,
+      image: `https://randomuser.me/api/portraits/${person.gender}/${(i * 7 + 3) % 99}.jpg`,
+      role,
+      status: "active",
+      bloodGroup: person.bloodGroup,
+      districtId: district.id,
+      district: district.name,
+      upazilaId: upazila.id,
+      upazila: upazila.name,
+      createdAt,
+      updatedAt: createdAt,
+      seed: true,
+    });
+    accountDocs.push({
+      _id: new ObjectId(),
+      accountId: _id.toHexString(),
+      providerId: "credential",
+      userId: _id,
+      password: await hashPassword(password),
+      createdAt,
+      updatedAt: createdAt,
+    });
+    users.push({ _id, name: person.name, email, person, role });
+  }
+  // two people got blocked by the admin at some point
+  userDocs[3 + 12].status = "blocked";
+  userDocs[3 + 31].status = "blocked";
+
+  await db.collection("user").insertMany(userDocs);
+  await db.collection("account").insertMany(accountDocs);
+  return users;
+}
+
+function createRequests(users: SeedUser[]) {
+  const [, , demoDonor] = users;
+  const requesters = users.filter((u) => u.role === "donor");
+
+  // open ones were posted in the last 3 weeks for a date still ahead,
+  // closed ones are spread over 6 months with a date that has passed
+  const plan: RequestStatus[] = [
+    ...Array<RequestStatus>(14).fill("pending"),
+    ...Array<RequestStatus>(7).fill("inprogress"),
+    ...Array<RequestStatus>(17).fill("done"),
+    ...Array<RequestStatus>(7).fill("canceled"),
+  ];
+  // the demo donor owns one or two in every status, so their dashboard has something to show
+  const demoOwned = new Set([0, 5, 14, 21, 24, 38]);
+
+  const list = plan.map((status, i): DonationRequestDoc => {
+    const open = status === "pending" || status === "inprogress";
+    const requester = demoOwned.has(i) ? demoDonor : pick(requesters);
+    const hospitalDistrict = hospitals[requester.person.district] && rnd() < 0.75 ? requester.person.district : pick(Object.keys(hospitals));
+    const { district, upazila } = place(hospitalDistrict);
+    const hospital = pick(hospitals[hospitalDistrict]);
+    const [recipientName, gender] = recipients[(i * 7) % recipients.length];
+    const fitting = messages.filter(([, g]) => g === "any" || g === gender);
+
+    let createdAt: Date;
+    let donationDate: string;
+    if (open) {
+      createdAt = at(addDays(today, -between(0, 20)), between(7, 22));
+      donationDate = addDays(today, between(1, 12));
+    } else {
+      // a few closed ones in the last two weeks too, so the daily chart is not empty
+      const ago = i % 3 === 0 ? between(4, 13) : between(14, 178);
+      createdAt = at(addDays(today, -ago), between(7, 22));
+      donationDate = addDays(dhakaDate(createdAt), between(1, Math.min(5, ago - 1)));
+    }
+    const bloodGroup = rnd() < 0.6 ? requester.person.bloodGroup : pick(people).bloodGroup;
+
+    const history: StatusChange[] = [{ status: "pending", at: createdAt, by: requester._id.toHexString() }];
+    let donor: DonationRequestDoc["donor"];
+    if (status !== "pending") {
+      const sameGroup = users.filter((u) => u.person.bloodGroup === bloodGroup && !u._id.equals(requester._id) && u.role !== "admin");
+      // the demo donor has helped a few people too
+      const helper = i % 9 === 1 && requester !== demoDonor ? demoDonor : sameGroup.length ? pick(sameGroup) : pick(users.slice(3));
+      donor = { id: helper._id.toHexString(), name: helper.name, email: helper.email };
+      const accepted = new Date(Math.min(createdAt.getTime() + between(1, 20) * HOUR, Date.now() - HOUR));
+      history.push({ status: "inprogress", at: accepted, by: helper._id.toHexString() });
+    }
+    if (status === "done" || status === "canceled") {
+      history.push({ status, at: at(donationDate, between(12, 21)), by: requester._id.toHexString() });
+    }
+
+    return {
+      requesterId: requester._id,
+      requesterName: requester.name,
+      requesterEmail: requester.email,
+      recipientName,
+      recipientDistrictId: district.id,
+      recipientDistrict: district.name,
+      recipientUpazilaId: upazila.id,
+      recipientUpazila: upazila.name,
+      hospitalName: hospital.name,
+      fullAddress: hospital.address,
+      bloodGroup,
+      donationDate,
+      donationTime: `${String(between(8, 19)).padStart(2, "0")}:${pick(["00", "30"])}`,
+      requestMessage: pick(fitting)[0].replace("{name}", recipientName.split(" ")[0]),
+      status,
+      ...(donor && { donor }),
+      statusHistory: history,
+      createdAt,
+      updatedAt: history.at(-1)!.at,
+    };
+  });
+  return list.map((r) => ({ ...r, seed: true }));
+}
+
+function createFundings(users: SeedUser[]) {
+  const givers = users.filter((u) => u.role !== "admin");
+  const docs = Array.from({ length: 27 }, (_, i) => {
+    const user = i % 8 === 0 ? users[2] : pick(givers);
+    const createdAt = new Date(Date.now() - between(0, 178) * DAY - between(1, 20) * HOUR);
+    const status = i === 25 ? "failed" : i === 26 ? "cancelled" : "paid";
+    const tranId = `FUND-${createdAt.getTime().toString(36).toUpperCase()}-${String(i).padStart(4, "0")}`;
+    return {
+      userId: user._id,
+      name: user.name,
+      email: user.email,
+      amount: pick(fundAmounts),
+      currency: "BDT",
+      tranId,
+      status,
+      ...(status === "paid" && {
+        valId: `${createdAt.getTime().toString(36)}${i}SEED`,
+        cardType: pick(cardTypes),
+        paidAt: new Date(createdAt.getTime() + between(1, 4) * 60000),
+      }),
+      createdAt,
+      seed: true,
+    };
+  });
+  return docs;
+}
+
+try {
+  const db = await getDb();
+  const removed = await clearOldSeed(db);
+  if (removed) console.log(`removed the old demo data (${removed} users)`);
+
+  const users = await createUsers(db);
+  const requests = createRequests(users);
+  const fundings = createFundings(users);
+  await db.collection("donationRequests").insertMany(requests);
+  await db.collection("fundings").insertMany(fundings);
+  await db.collection("contactMessages").insertMany(
+    contactMessages.map((m, i) => ({
+      ...m,
+      email: `${m.email.split("@")[0]}@${domain}`,
+      createdAt: new Date(Date.now() - (i * 9 + 2) * DAY),
+      seed: true,
+    })),
+  );
+
+  const count = (s: string) => requests.filter((r) => r.status === s).length;
+  console.log(`database: ${config.dbName}`);
+  console.log(`users: ${users.length} (admin@${domain}, volunteer@${domain}, donor@${domain} + ${users.length - 3} donors)`);
+  console.log(
+    `requests: ${requests.length} (pending ${count("pending")}, inprogress ${count("inprogress")}, done ${count("done")}, canceled ${count("canceled")})`,
+  );
+  console.log(`fundings: ${fundings.filter((f) => f.status === "paid").length} paid, total ${fundings.filter((f) => f.status === "paid").reduce((s, f) => s + f.amount, 0)} BDT`);
+} catch (err) {
+  console.error(err instanceof Error ? err.message : err);
+  process.exitCode = 1;
+} finally {
+  await closeDb();
+}
