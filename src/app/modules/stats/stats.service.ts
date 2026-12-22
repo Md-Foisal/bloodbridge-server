@@ -277,17 +277,17 @@ async function band(range: BandRange = "6m"): Promise<StatsBand> {
     donors: {
       total: donors,
       ...part(perDay.donors),
-      byGroup: fill([...BLOOD_GROUPS], groupRows).map(({ key, count }) => ({ bloodGroup: key as BloodGroup, count })),
+      byGroup: perGroup(groupRows),
+      availableByGroup: perGroup(readyGroupRows),
     },
     requests: {
       total: statusRows.reduce((n, r) => n + r.count, 0),
       ...part(perDay.requests),
       open: openNow,
+      openByGroup: perGroup(openGroupRows),
       byStatus: { pending: statusCount("pending"), inprogress: statusCount("inprogress"), done: statusCount("done"), canceled: statusCount("canceled") },
     },
     donations: { total: doneDocs.length, ...part(perDay.donations) },
-    openByGroup: perGroup(openGroupRows),
-    availableByGroup: perGroup(readyGroupRows),
     districts: {
       covered: districtIds.filter((id): id is string => typeof id === "string" && !!geoService.district(id)).sort((a, b) => Number(a) - Number(b)),
       total: geoService.districts().length,

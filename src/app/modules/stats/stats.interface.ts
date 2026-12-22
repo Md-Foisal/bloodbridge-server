@@ -53,6 +53,7 @@ export const BAND_RANGES = ["7d", "6m", "all"] as const;
 export type BandRange = (typeof BAND_RANGES)[number];
 
 // key is "yyyy-mm-dd" for 7d and "yyyy-mm" for 6m and all
+type PerGroup = Array<{ bloodGroup: BloodGroup; count: number }>; // x8 in BLOOD_GROUPS order
 type Series = Array<{ key: string; count: number }>;
 type Counts = { total: number; thisMonth: number; lastMonth: number; thisWeek: number; monthly: Monthly; series: Series; rangeCount: number };
 
@@ -61,14 +62,16 @@ export interface StatsBand {
   range: BandRange;
   unit: "day" | "month";
   lastMonth: string; // "yyyy-mm" of the month before this one, for "vs November"
-  donors: Counts & { byGroup: Array<{ bloodGroup: BloodGroup; count: number }> };
+  donors: Counts & {
+    byGroup: PerGroup; // all unblocked
+    availableByGroup: PerGroup; // could give today: available on and 90+ days since the last donation
+  };
   requests: Counts & {
     open: number; // pending and the donation time is still ahead
+    openByGroup: PerGroup; // the same open requests per group, adds up to open
     byStatus: { pending: number; inprogress: number; done: number; canceled: number };
   };
   donations: Counts;
-  openByGroup: Array<{ bloodGroup: BloodGroup; count: number }>; // open right now, x8
-  availableByGroup: Array<{ bloodGroup: BloodGroup; count: number }>; // donors who could give today, x8
   districts: { covered: string[]; total: number };
   updatedAt: Date;
 }

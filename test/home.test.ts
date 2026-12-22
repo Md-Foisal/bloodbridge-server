@@ -324,11 +324,19 @@ describe("stats band", () => {
     assert.equal(res.headers.get("cache-control"), "public, max-age=60, s-maxage=60");
     const b = res.body.data;
     const of = (list: Array<{ bloodGroup: string; count: number }>) => Object.fromEntries(list.map((g) => [g.bloodGroup, g.count]));
-    assert.deepEqual(b.openByGroup.map((g: { bloodGroup: string }) => g.bloodGroup), ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]);
-    assert.deepEqual(of(b.openByGroup), { "A+": 1, "A-": 0, "B+": 0, "B-": 0, "AB+": 0, "AB-": 0, "O+": 0, "O-": 3 });
-    assert.deepEqual(of(b.availableByGroup), { "A+": 1, "A-": 0, "B+": 0, "B-": 0, "AB+": 0, "AB-": 0, "O+": 0, "O-": 2 });
+    const order = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"];
+    assert.deepEqual(b.requests.openByGroup.map((g: { bloodGroup: string }) => g.bloodGroup), order);
+    assert.deepEqual(b.donors.availableByGroup.map((g: { bloodGroup: string }) => g.bloodGroup), order);
+    assert.deepEqual(of(b.requests.openByGroup), { "A+": 1, "A-": 0, "B+": 0, "B-": 0, "AB+": 0, "AB-": 0, "O+": 0, "O-": 3 });
+    const sum = (list: Array<{ count: number }>) => list.reduce((n, g) => n + g.count, 0);
+    assert.equal(sum(b.requests.openByGroup), b.requests.open);
+    // unavailable, resting and blocked donors are left out, byGroup still has everyone not blocked
+    assert.deepEqual(of(b.donors.availableByGroup), { "A+": 1, "A-": 0, "B+": 0, "B-": 0, "AB+": 0, "AB-": 0, "O+": 0, "O-": 2 });
+    assert.equal(of(b.donors.byGroup)["O-"], 4);
     // the same for every range
-    assert.deepEqual((await api.request("GET", "/api/stats/band?range=7d")).body.data.openByGroup, b.openByGroup);
+    const week = (await api.request("GET", "/api/stats/band?range=7d")).body.data;
+    assert.deepEqual(week.requests.openByGroup, b.requests.openByGroup);
+    assert.deepEqual(week.donors.availableByGroup, b.donors.availableByGroup);
   });
 
   test("/stats/public keeps its fields", async () => {
