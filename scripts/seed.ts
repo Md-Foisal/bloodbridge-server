@@ -1,5 +1,6 @@
 // fills the database with demo data: 3 demo accounts, 40 donors, 45 donation requests
-// over the last 6 months, 25 paid fundings and a few contact messages.
+// over the last 6 months, 25 paid fundings, a few contact messages and notifications
+// for the demo accounts.
 //
 //   npm run seed
 //
@@ -12,7 +13,7 @@ import { closeDb, getDb } from "../src/app/config/db.js";
 import { config } from "../src/app/config/index.js";
 import { geoService } from "../src/app/modules/geo/geo.service.js";
 import type { DonationRequestDoc, StatusChange } from "../src/app/modules/request/request.interface.js";
-import type { Role, RequestStatus } from "../src/app/utils/constants.js";
+import type { Role, RequestStatus, Urgency } from "../src/app/utils/constants.js";
 import { addDays, dhakaDate, dhakaDayStart } from "../src/app/utils/dates.js";
 import { hashPassword } from "./password.js";
 import { cardTypes, contactMessages, demoPeople, fundAmounts, hospitals, messages, people, recipients, type Person } from "./seed-data.js";
@@ -64,6 +65,7 @@ async function clearOldSeed(db: Db) {
     db.collection("donationRequests").deleteMany({ seed: true }),
     db.collection("fundings").deleteMany({ seed: true }),
     db.collection("contactMessages").deleteMany({ seed: true }),
+    db.collection("notifications").deleteMany({ $or: [{ seed: true }, { userId: { $in: ids } }] }),
   ]);
   return ids.length;
 }
@@ -165,6 +167,9 @@ function createRequests(users: SeedUser[]) {
       donationDate = addDays(dhakaDate(createdAt), between(1, Math.min(5, ago - 1)));
     }
     const bloodGroup = rnd() < 0.6 ? requester.person.bloodGroup : pick(people).bloodGroup;
+    // about 1 in 5 critical, 3 in 10 urgent, the rest normal
+    const roll = rnd();
+    const urgency: Urgency = roll < 0.2 ? "critical" : roll < 0.5 ? "urgent" : "normal";
 
     const history: StatusChange[] = [{ status: "pending", at: createdAt, by: requester._id.toHexString() }];
     let donor: DonationRequestDoc["donor"];
@@ -195,6 +200,7 @@ function createRequests(users: SeedUser[]) {
       donationDate,
       donationTime: `${String(between(8, 19)).padStart(2, "0")}:${pick(["00", "30"])}`,
       requestMessage: pick(fitting)[0].replace("{name}", recipientName.split(" ")[0]),
+      urgency,
       status,
       ...(donor && { donor }),
       statusHistory: history,
@@ -232,6 +238,59 @@ function createFundings(users: SeedUser[]) {
   return docs;
 }
 
+// the last donation of everyone who finished a donation here, plus about half of the
+// rest who say on their profile that they gave blood somewhere else in the last months
+async function setLastDonations(db: Db, users: SeedUser[], requests: DonationRequestDoc[]) {
+  const last = new Map<string, string>();
+  for (const r of requests) {
+    if (r.status !== "done" || !r.donor) continue;
+    const prev = last.get(r.donor.id);
+    if (!prev || prev < r.donationDate) last.set(r.donor.id, r.donationDate);
+  }
+  for (const [i, user] of users.entries()) {
+    const id = user._id.toHexString();
+    if (!last.has(id) && i >= 3 && rnd() < 0.5) last.set(id, addDays(today, -between(10, 180)));
+  }
+  // the demo donor gave blood 40 days ago, so the profile shows the countdown
+  const demo = users[2]._id.toHexString();
+  if (!last.has(demo) || last.get(demo)! < addDays(today, -89)) last.set(demo, addDays(today, -40));
+
+  await Promise.all(
+    [...last].map(([id, date]) => db.collection("user").updateOne({ _id: new ObjectId(id) }, { $set: { lastDonatedAt: date } })),
+  );
+  return last.size;
+}
+
+// a few notes so the bell of each demo account is not empty
+function createNotifications(users: SeedUser[], requests: Array<DonationRequestDoc & { _id?: ObjectId }>) {
+  const [admin, volunteer, demoDonor] = users;
+  const docs: Array<Record<string, unknown>> = [];
+  const add = (userId: ObjectId, type: string, title: string, body: string, link: string, hoursAgo: number, read: boolean) =>
+    docs.push({ userId, type, title, body, link, read, createdAt: new Date(Date.now() - hoursAgo * HOUR), seed: true });
+
+  const mineOpen = requests.find((r) => r.requesterId.equals(demoDonor._id) && r.status === "inprogress" && r.donor);
+  if (mineOpen?.donor) {
+    add(demoDonor._id, "donation_offer", "A donor is coming",
+      `${mineOpen.donor.name} will donate ${mineOpen.bloodGroup} blood for ${mineOpen.recipientName} on ${mineOpen.donationDate} at ${mineOpen.donationTime}.`,
+      `/donation-requests/${mineOpen._id}`, 3, false);
+  }
+  const helped = requests.find((r) => r.donor?.id === demoDonor._id.toHexString() && r.status === "done");
+  if (helped) {
+    add(demoDonor._id, "request_done", "Donation completed",
+      `${helped.requesterName} marked the ${helped.bloodGroup} donation for ${helped.recipientName} at ${helped.hospitalName} as done. Thank you for helping.`,
+      `/donation-requests/${helped._id}`, 30, false);
+  }
+  const canceled = requests.find((r) => r.requesterId.equals(demoDonor._id) && r.status === "canceled");
+  if (canceled) {
+    add(demoDonor._id, "request_canceled", "Donation request canceled",
+      `${volunteer.name} canceled the ${canceled.bloodGroup} donation for ${canceled.recipientName} at ${canceled.hospitalName}.`,
+      `/donation-requests/${canceled._id}`, 120, true);
+  }
+  add(volunteer._id, "role_changed", "You are a volunteer now",
+    `${admin.name} changed your role from donor to volunteer. Your dashboard shows the pages for your new role.`, "/dashboard", 24 * 150, true);
+  return docs;
+}
+
 try {
   const db = await getDb();
   const removed = await clearOldSeed(db);
@@ -240,7 +299,10 @@ try {
   const users = await createUsers(db);
   const requests = createRequests(users);
   const fundings = createFundings(users);
-  await db.collection("donationRequests").insertMany(requests);
+  const { insertedIds } = await db.collection("donationRequests").insertMany(requests);
+  requests.forEach((r, i) => Object.assign(r, { _id: insertedIds[i] }));
+  const withLastDonation = await setLastDonations(db, users, requests);
+  await db.collection("notifications").insertMany(createNotifications(users, requests));
   await db.collection("fundings").insertMany(fundings);
   await db.collection("contactMessages").insertMany(
     contactMessages.map((m, i) => ({
@@ -256,6 +318,10 @@ try {
   console.log(`users: ${users.length} (admin@${domain}, volunteer@${domain}, donor@${domain} + ${users.length - 3} donors)`);
   console.log(
     `requests: ${requests.length} (pending ${count("pending")}, inprogress ${count("inprogress")}, done ${count("done")}, canceled ${count("canceled")})`,
+  );
+  console.log(`donors with a last donation date: ${withLastDonation}`);
+  console.log(
+    `urgency: critical ${requests.filter((r) => r.urgency === "critical").length}, urgent ${requests.filter((r) => r.urgency === "urgent").length}`,
   );
   console.log(`fundings: ${fundings.filter((f) => f.status === "paid").length} paid, total ${fundings.filter((f) => f.status === "paid").reduce((s, f) => s + f.amount, 0)} BDT`);
 } catch (err) {
