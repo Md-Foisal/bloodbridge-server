@@ -180,3 +180,57 @@ describe("right now: donation time still ahead", () => {
     assert.equal(need.criticalCount, 2);
   });
 });
+
+describe("stats band", () => {
+  test("totals, 6 month series, breakdowns and covered districts", async () => {
+    const { addDays, addMonths, dhakaDate, dhakaDayStart } = await import("../src/app/utils/dates.js");
+    await api.requests.deleteMany({});
+    await api.users.deleteMany({});
+    const today = dhakaDate();
+    const month = today.slice(0, 7);
+    const inMonth = (back: number) => new Date(dhakaDayStart(`${addMonths(month, -back)}-01`).getTime() + 12 * 36e5);
+
+    const a = await api.as("donor", { createdAt: inMonth(0), bloodGroup: "O+", districtId: "47" });
+    await api.as("donor", { createdAt: inMonth(2), bloodGroup: "O+", districtId: "1" });
+    await api.as("donor", { createdAt: inMonth(9), bloodGroup: "A-", districtId: "36" }); // older than 6 months
+    await api.as("donor", { createdAt: inMonth(0), bloodGroup: "B+", districtId: "10", status: "blocked" });
+
+    await api.addRequest(a, { createdAt: inMonth(0), donationDate: addDays(today, 2) });
+    await api.addRequest(a, { createdAt: inMonth(1), donationDate: addDays(today, -40) }); // pending but its time passed
+    await api.addRequest(a, { createdAt: inMonth(1), status: "inprogress" });
+    await api.addRequest(a, {
+      createdAt: inMonth(3),
+      status: "done",
+      statusHistory: [
+        { status: "pending", at: inMonth(3), by: "x" },
+        { status: "done", at: inMonth(1), by: "x" },
+      ],
+    });
+    await api.addRequest(a, { createdAt: inMonth(4), status: "canceled" });
+
+    const res = await api.request("GET", "/api/stats/band");
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("cache-control"), "public, max-age=60, s-maxage=60");
+    const b = res.body.data;
+    assert.equal(b.months.length, 6);
+    assert.equal(b.months.at(-1), month);
+    assert.deepEqual(b.series.donorsJoined, [0, 0, 0, 1, 0, 1]);
+    assert.deepEqual(b.series.requestsPosted, [0, 1, 1, 0, 2, 1]);
+    assert.deepEqual(b.series.donationsDone, [0, 0, 0, 0, 1, 0]);
+    assert.deepEqual(b.thisMonth, { donorsJoined: 1, requestsPosted: 1, donationsDone: 0 });
+    assert.deepEqual(b.totals, { donors: 3, requests: 5, donations: 1 });
+    assert.deepEqual(b.requestsByStatus, { pending: 2, inprogress: 1, done: 1, canceled: 1 });
+    assert.equal(b.openNow, 1);
+    assert.equal(b.donorsByGroup.length, 8);
+    assert.deepEqual(b.donorsByGroup.find((g: { bloodGroup: string }) => g.bloodGroup === "O+"), { bloodGroup: "O+", count: 2 });
+    assert.equal(b.donorsByGroup.find((g: { bloodGroup: string }) => g.bloodGroup === "B+").count, 0, "blocked left out");
+    assert.deepEqual(b.coveredDistrictIds, ["1", "36", "47"]);
+    assert.equal(b.totalDistricts, 64);
+    assert.ok(b.thisWeek.donorsJoined >= 0 && "requestsPosted" in b.thisWeek && "donationsDone" in b.thisWeek);
+  });
+
+  test("/stats/public keeps its fields", async () => {
+    const { data } = (await api.request("GET", "/api/stats/public")).body;
+    assert.deepEqual(Object.keys(data).sort(), ["districtsCovered", "done", "donors", "requests"]);
+  });
+});
