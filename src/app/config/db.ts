@@ -14,6 +14,7 @@ async function createIndexes(db: Db) {
     db.collection("fundings").createIndex({ status: 1, createdAt: -1 }),
     db.collection("user").createIndex({ status: 1, bloodGroup: 1, districtId: 1 }),
     db.collection("contactMessages").createIndex({ createdAt: -1 }),
+    db.collection("notifications").createIndex({ userId: 1, createdAt: -1 }),
   ]);
 }
 

@@ -1,5 +1,6 @@
 import type { Collection } from "mongodb";
 import type { ContactMessageDoc } from "../modules/contact/contact.interface.js";
+import type { NotificationDoc } from "../modules/notification/notification.interface.js";
 import type { FundingDoc } from "../modules/funding/funding.interface.js";
 import type { DonationRequestDoc } from "../modules/request/request.interface.js";
 import type { UserDoc } from "../modules/user/user.interface.js";
@@ -12,3 +13,5 @@ export const requestsCol = async (): Promise<Collection<DonationRequestDoc>> =>
 export const fundingsCol = async (): Promise<Collection<FundingDoc>> => (await getDb()).collection<FundingDoc>("fundings");
 export const contactCol = async (): Promise<Collection<ContactMessageDoc>> =>
   (await getDb()).collection<ContactMessageDoc>("contactMessages");
+export const notificationsCol = async (): Promise<Collection<NotificationDoc>> =>
+  (await getDb()).collection<NotificationDoc>("notifications");

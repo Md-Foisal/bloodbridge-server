@@ -5,6 +5,7 @@ import { ContactRoutes } from "../modules/contact/contact.route.js";
 import { DonorRoutes } from "../modules/donor/donor.route.js";
 import { FundingRoutes } from "../modules/funding/funding.route.js";
 import { GeoRoutes } from "../modules/geo/geo.route.js";
+import { NotificationRoutes } from "../modules/notification/notification.route.js";
 import { RequestRoutes } from "../modules/request/request.route.js";
 import { StatsRoutes } from "../modules/stats/stats.route.js";
 import { UserRoutes } from "../modules/user/user.route.js";
@@ -21,6 +22,7 @@ const moduleRoutes = [
   { path: "/admin", route: AdminRoutes },
   { path: "/contact", route: ContactRoutes },
   { path: "/chat", route: ChatRoutes },
+  { path: "/notifications", route: NotificationRoutes },
 ];
 
 moduleRoutes.forEach(({ path, route }) => router.use(path, route));
