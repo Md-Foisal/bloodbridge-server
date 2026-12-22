@@ -27,6 +27,7 @@ The name comes from `SITE_NAME` in `.env` (see `src/app/config`), so it shows up
 - **Notifications**: the requester hears when someone offers to donate, requester and donor hear when a request is done or canceled, and users hear when an admin changes their role or blocks them.
 - **Blood needed now**: a need level (critical, high, normal) for each of the 8 groups, worked out from open requests with critical ones counted heavier.
 - **Recent activity** for the home page: new requests, finished donations and new donors, shown with blood group and district only, never names or emails.
+- **Donor coverage** for the home map: how many donors of a blood group live in each district (counts only), and a few donor photo links for the hero, never names.
 - **Cover photo**: users can add their own profile cover (an https link) or remove it.
 - **Contact form** messages saved for the admin.
 - Validation with zod on every input, the same error shape everywhere, rate limits on chat, contact and checkout, security headers, CORS only for the site.
@@ -44,6 +45,8 @@ All routes start with `/api`. Lists come back as `{ data, meta: { page, limit, t
 | GET | `/stats/public` | public |
 | GET | `/stats/need` | public (cached 60 s) |
 | GET | `/stats/activity?limit` | public (cached 60 s) |
+| GET | `/stats/coverage?bloodGroup` | public (cached 60 s) |
+| GET | `/stats/faces?limit` | public (cached 60 s) |
 | POST | `/contact` | public |
 | POST | `/chat` | public (streamed text) |
 | GET / PATCH | `/users/me` | logged in |
