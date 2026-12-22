@@ -3,12 +3,12 @@ import { requestsCol, usersCol } from "../../config/collections.js";
 import type { AuthUser } from "../../middlewares/auth.js";
 import { AppError } from "../../utils/AppError.js";
 import { URGENCIES, type RequestStatus, type Urgency } from "../../utils/constants.js";
-import { dhakaDate, readableDateTime, stillAheadFilter } from "../../utils/dates.js";
+import { addDays, dhakaDate, dhakaDayStart, readableDateTime, stillAheadFilter } from "../../utils/dates.js";
 import { escapeRegex, paged, skipFor, type PageQuery } from "../../utils/pagination.js";
 import { geoService } from "../geo/geo.service.js";
 import { notificationService } from "../notification/notification.service.js";
 import type { DonationRequestDoc } from "./request.interface.js";
-import type { CreateRequestInput, UpdateRequestInput } from "./request.validation.js";
+import type { CreateRequestInput, PendingSort, UpdateRequestInput } from "./request.validation.js";
 
 const newestFirst = { createdAt: -1 as const, _id: -1 as const };
 
@@ -77,32 +77,89 @@ const mine = (user: AuthUser, query: PageQuery & { status?: RequestStatus; urgen
 const recent = async (user: AuthUser) =>
   (await (await requestsCol()).find({ requesterId: user._id }).sort(newestFirst).limit(3).toArray()).map(shape);
 
-// public page: only pending ones. critical first, then urgent, then normal,
-// and inside each the one whose donation time comes first
-async function pending(query: PageQuery & { bloodGroup?: string; districtId?: string; urgency?: Urgency; current?: boolean }) {
+const urgencyRank = { $indexOfArray: [[...URGENCIES], { $ifNull: ["$urgency", "normal"] }] };
+const SORTS: Record<PendingSort, Record<string, 1 | -1>> = {
+  // critical first, then urgent, then normal, and inside each the soonest
+  urgent: { urgencyRank: 1, donationDate: 1, donationTime: 1, _id: 1 },
+  soonest: { donationDate: 1, donationTime: 1, urgencyRank: 1, _id: 1 },
+  newest: { createdAt: -1, _id: -1 },
+};
+
+// pending and the donation time is still ahead
+const openNowFilter = () => ({ status: "pending" as const, ...(stillAheadFilter() as Filter<DonationRequestDoc>) });
+
+// sorted page of requests, urgencyRank only lives inside the pipeline
+const sortedPage = (filter: Filter<DonationRequestDoc>, sort: Record<string, 1 | -1>, skip: number, limit: number) =>
+  requestsCol().then((col) =>
+    col
+      .aggregate<DonationRequestDoc>([
+        { $match: filter },
+        { $addFields: { urgencyRank } },
+        { $sort: sort },
+        { $skip: skip },
+        { $limit: limit },
+        { $project: { urgencyRank: 0 } },
+      ])
+      .toArray(),
+  );
+
+// public page: only pending ones, filtered and sorted from the url
+async function pending(
+  query: PageQuery & { bloodGroup?: string; districtId?: string; urgency?: Urgency; current?: boolean; sort?: PendingSort },
+) {
+  const place = {
+    ...(query.bloodGroup && { bloodGroup: query.bloodGroup as DonationRequestDoc["bloodGroup"] }),
+    ...(query.districtId && { recipientDistrictId: query.districtId }),
+  };
   const filter: Filter<DonationRequestDoc> = {
     status: "pending",
     // for the map: only blood that is still needed, not asks whose time has passed
     ...(query.current && { $and: [stillAheadFilter() as Filter<DonationRequestDoc>] }),
-    ...(query.bloodGroup && { bloodGroup: query.bloodGroup as DonationRequestDoc["bloodGroup"] }),
-    ...(query.districtId && { recipientDistrictId: query.districtId }),
+    ...place,
     ...urgencyMatch(query.urgency),
   };
   const col = await requestsCol();
-  const [data, total] = await Promise.all([
-    col
-      .aggregate<DonationRequestDoc>([
-        { $match: filter },
-        { $addFields: { urgencyRank: { $indexOfArray: [[...URGENCIES], { $ifNull: ["$urgency", "normal"] }] } } },
-        { $sort: { urgencyRank: 1, donationDate: 1, donationTime: 1, _id: 1 } },
-        { $skip: skipFor(query) },
-        { $limit: query.limit },
-        { $project: { urgencyRank: 0 } },
-      ])
-      .toArray(),
+  // the header strip: open right now, with the group/district filters but not the urgency one
+  const [data, total, urgencyRows] = await Promise.all([
+    sortedPage(filter, SORTS[query.sort ?? "urgent"], skipFor(query), query.limit),
     col.countDocuments(filter),
+    col.aggregate<{ _id: string; count: number }>([{ $match: { ...openNowFilter(), ...place } }, { $group: { _id: "$urgency", count: { $sum: 1 } } }]).toArray(),
   ]);
-  return paged(data.map(shape), total, query);
+  const count = (u: string) => urgencyRows.find((r) => r._id === u)?.count ?? 0;
+  const counts = { open: urgencyRows.reduce((n, r) => n + r.count, 0), critical: count("critical"), urgent: count("urgent") };
+  return paged(data.map(shape), total, query, { counts });
+}
+
+// volunteer home: what needs someone today, what I have handled, and the next ones in line
+async function volunteerOverview(user: AuthUser) {
+  const col = await requestsCol();
+  const today = dhakaDate();
+  const monthStart = dhakaDayStart(`${today.slice(0, 7)}-01`);
+  // critical ones, or any whose donation is today or tomorrow
+  const attention: Filter<DonationRequestDoc> = {
+    $and: [openNowFilter(), { $or: [{ urgency: "critical" }, { donationDate: { $lte: addDays(today, 1) } }] }],
+  };
+  // a status change I made on someone else's request (not posting my own)
+  const handledBy = (extra: object = {}): Filter<DonationRequestDoc> => ({
+    requesterId: { $ne: user._id },
+    statusHistory: { $elemMatch: { by: user.id, status: { $in: ["inprogress", "done", "canceled"] }, ...extra } },
+  });
+
+  const [needs, needsTotal, recent, handled, handledDone, handledThisMonth, queue, queueTotal] = await Promise.all([
+    sortedPage(attention, SORTS.urgent, 0, 5),
+    col.countDocuments(attention),
+    col.find(handledBy()).sort({ updatedAt: -1, _id: -1 }).limit(5).toArray(),
+    col.countDocuments(handledBy()),
+    col.countDocuments(handledBy({ status: "done" })),
+    col.countDocuments(handledBy({ at: { $gte: monthStart } })),
+    sortedPage(openNowFilter(), SORTS.soonest, 0, 6),
+    col.countDocuments(openNowFilter()),
+  ]);
+  return {
+    needsToday: { total: needsTotal, requests: needs.map(shape) },
+    handled: { total: handled, done: handledDone, thisMonth: handledThisMonth, recent: recent.map(shape) },
+    queue: { total: queueTotal, requests: queue.map(shape) },
+  };
 }
 
 function all(
@@ -237,4 +294,4 @@ async function donate(user: AuthUser, id: ObjectId) {
   return shape(updated);
 }
 
-export const requestService = { create, mine, recent, pending, all, findOr404, update, remove, changeStatus, donate };
+export const requestService = { create, mine, recent, pending, volunteerOverview, all, findOr404, update, remove, changeStatus, donate };

@@ -1,0 +1,115 @@
+import assert from "node:assert/strict";
+import { after, before, beforeEach, describe, test } from "node:test";
+import type { RequestStatus } from "../src/app/utils/constants.js";
+import { addDays, dhakaDate } from "../src/app/utils/dates.js";
+import { startApi, type Api } from "./setup.js";
+
+let api: Api;
+before(async () => {
+  api = await startApi();
+});
+after(() => api.stop());
+beforeEach(async () => {
+  await api.requests.deleteMany({});
+});
+
+type Row = { recipientName: string };
+const names = (rows: Row[]) => rows.map((r) => r.recipientName);
+
+describe("public pending list: sort and counts", () => {
+  test("sort=urgent (default), soonest and newest, with the header counts", async () => {
+    const today = dhakaDate();
+    const owner = await api.as("donor");
+    const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000);
+    await api.addRequest(owner, { recipientName: "normal-soon", donationDate: addDays(today, 1), createdAt: at(30) });
+    await api.addRequest(owner, { recipientName: "critical-later", urgency: "critical", donationDate: addDays(today, 5), createdAt: at(20) });
+    await api.addRequest(owner, { recipientName: "urgent-mid", urgency: "urgent", donationDate: addDays(today, 3), createdAt: at(10) });
+    await api.addRequest(owner, { recipientName: "critical-o", urgency: "critical", bloodGroup: "O-", donationDate: addDays(today, 2), createdAt: at(5) });
+    await api.addRequest(owner, { recipientName: "passed", urgency: "critical", donationDate: addDays(today, -3), createdAt: at(1) });
+
+    const get = (q: string) => api.request("GET", `/api/requests/pending${q}`);
+    const plain = await get("");
+    assert.deepEqual(names(plain.body.data), ["passed", "critical-o", "critical-later", "urgent-mid", "normal-soon"], "same as before");
+    assert.deepEqual(names((await get("?sort=urgent&current=true")).body.data), ["critical-o", "critical-later", "urgent-mid", "normal-soon"]);
+    assert.deepEqual(names((await get("?sort=soonest&current=true")).body.data), ["normal-soon", "critical-o", "urgent-mid", "critical-later"]);
+    assert.deepEqual(names((await get("?sort=newest")).body.data), ["passed", "critical-o", "urgent-mid", "critical-later", "normal-soon"]);
+    assert.deepEqual(names((await get("?sort=oldest")).body.data), names(plain.body.data), "unknown sort falls back");
+
+    // counts are open right now (time still ahead), no matter the page or urgency filter
+    assert.deepEqual(plain.body.meta.counts, { open: 4, critical: 2, urgent: 1 });
+    assert.deepEqual((await get("?urgency=normal&limit=1")).body.meta.counts, { open: 4, critical: 2, urgent: 1 });
+    // but they follow the blood group and district filters
+    assert.deepEqual((await get("?bloodGroup=O-")).body.meta.counts, { open: 1, critical: 1, urgent: 0 });
+    assert.deepEqual((await get("?districtId=1")).body.meta.counts, { open: 0, critical: 0, urgent: 0 });
+    // the filters themselves still work together with a sort
+    assert.deepEqual(names((await get("?urgency=critical&sort=soonest&current=true")).body.data), ["critical-o", "critical-later"]);
+  });
+});
+
+describe("volunteer overview", () => {
+  test("needs today, what I handled and the queue", async () => {
+    const today = dhakaDate();
+    const volunteer = await api.as("volunteer");
+    const other = await api.as("volunteer");
+    const owner = await api.as("donor");
+    const by = (who: { id: string }, status: RequestStatus, at = new Date()) => ({ status, at, by: who.id });
+
+    await api.addRequest(owner, { recipientName: "critical-far", urgency: "critical", donationDate: addDays(today, 6) });
+    await api.addRequest(owner, { recipientName: "normal-tomorrow", donationDate: addDays(today, 1) });
+    await api.addRequest(owner, { recipientName: "normal-later", donationDate: addDays(today, 4) });
+    await api.addRequest(owner, { recipientName: "critical-passed", urgency: "critical", donationDate: addDays(today, -1) });
+    // handled by me: one done, one canceled long ago; one by someone else; my own request does not count
+    await api.addRequest(owner, {
+      recipientName: "mine-done",
+      status: "done",
+      statusHistory: [by(owner, "pending"), by(volunteer, "inprogress"), by(volunteer, "done")],
+    });
+    await api.addRequest(owner, {
+      recipientName: "mine-canceled",
+      status: "canceled",
+      statusHistory: [by(owner, "pending"), by(volunteer, "canceled", new Date(Date.now() - 60 * 86_400_000))],
+      updatedAt: new Date(Date.now() - 60 * 86_400_000),
+    });
+    await api.addRequest(owner, { recipientName: "other-done", status: "done", statusHistory: [by(other, "done")] });
+    await api.addRequest(volunteer, { recipientName: "my-own", status: "canceled", statusHistory: [by(volunteer, "canceled")] });
+
+    const res = await volunteer.get("/api/stats/volunteer");
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("cache-control"), "private, no-store");
+    const o = res.body.data;
+    assert.equal(o.needsToday.total, 2);
+    assert.deepEqual(names(o.needsToday.requests), ["critical-far", "normal-tomorrow"]);
+    assert.deepEqual(
+      { total: o.handled.total, done: o.handled.done, thisMonth: o.handled.thisMonth },
+      { total: 2, done: 1, thisMonth: 1 },
+    );
+    assert.deepEqual(names(o.handled.recent), ["mine-done", "mine-canceled"]);
+    assert.equal(o.queue.total, 3);
+    assert.deepEqual(names(o.queue.requests), ["normal-tomorrow", "normal-later", "critical-far"]);
+    assert.equal(o.queue.requests[0].urgency, "normal");
+
+    assert.equal((await (await api.as("admin")).get("/api/stats/volunteer")).status, 200);
+    assert.equal((await owner.get("/api/stats/volunteer")).status, 403);
+    assert.equal((await api.request("GET", "/api/stats/volunteer")).status, 401);
+  });
+
+  test("the dashboard map card only needs public data, a volunteer token is fine too", async () => {
+    const volunteer = await api.as("volunteer");
+    await api.addRequest(volunteer, { donationDate: addDays(dhakaDate(), 1) });
+    for (const path of ["/api/requests/pending?page=1&limit=50&current=true", "/api/stats/public", "/api/stats/dashboard"])
+      assert.equal((await volunteer.get(path)).status, 200, path);
+  });
+});
+
+describe("admin dashboard", () => {
+  test("peak day and average per day over the 14 days", async () => {
+    const admin = await api.as("admin");
+    const day = (back: number) => new Date(Date.now() - back * 86_400_000);
+    for (const back of [0, 2, 2, 2, 5, 5]) await api.addRequest(admin, { createdAt: day(back) });
+    await api.addRequest(admin, { createdAt: day(30) }); // outside the 14 days
+    const d = (await admin.get("/api/stats/dashboard")).body.data;
+    assert.deepEqual(d.peakDay, { date: dhakaDate(day(2)), count: 3 });
+    assert.equal(d.averagePerDay, Math.round((6 / 14) * 10) / 10);
+    assert.equal(d.daily.find((x: { date: string }) => x.date === d.peakDay.date).count, 3);
+  });
+});

@@ -94,6 +94,11 @@ async function dashboardStats(): Promise<DashboardStats> {
   ]);
 
   const f = facets ?? { total: [], byStatus: [], bloodGroups: [], daily: [], weekly: [], monthly: [] };
+  const daily = fill(days, f.daily).map(({ key, count }) => ({ date: key, count }));
+  // the busiest of the 14 days (the latest one on a tie) and the average per day
+  const peak = daily.reduce((best, d) => (d.count >= best.count ? d : best), daily[0]);
+  const perDay = Math.round((daily.reduce((n, d) => n + d.count, 0) / daily.length) * 10) / 10;
+
   return {
     totalDonors,
     totalUsers,
@@ -101,7 +106,9 @@ async function dashboardStats(): Promise<DashboardStats> {
     totalRequests: f.total[0]?.n ?? 0,
     byStatus: fill([...REQUEST_STATUSES], f.byStatus).map(({ key, count }) => ({ status: key as (typeof REQUEST_STATUSES)[number], count })),
     bloodGroups: fill([...BLOOD_GROUPS], f.bloodGroups).map(({ key, count }) => ({ bloodGroup: key as (typeof BLOOD_GROUPS)[number], count })),
-    daily: fill(days, f.daily).map(({ key, count }) => ({ date: key, count })),
+    daily,
+    peakDay: peak,
+    averagePerDay: perDay,
     weekly: fill(weeks, f.weekly).map(({ key, count }) => ({ week: key, count })),
     monthly: fill(months, f.monthly).map(({ key, count }) => ({ month: key, count })),
   };

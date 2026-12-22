@@ -1,8 +1,10 @@
 import type { Request, Response } from "express";
 import { z } from "zod";
+import { currentUser } from "../../middlewares/auth.js";
 import { parse } from "../../utils/parse.js";
 import { bloodGroupQuery } from "../../utils/zod.js";
 import { statsService } from "./stats.service.js";
+import { requestService } from "../request/request.service.js";
 import { BAND_RANGES } from "./stats.interface.js";
 
 // fine if the home page numbers are a minute old
@@ -35,6 +37,10 @@ export const statsController = {
   async band(req: Request, res: Response) {
     const { range } = parse(bandQuery, req.query);
     res.set("Cache-Control", MINUTE_CACHE).json({ data: await statsService.band(range) });
+  },
+  // personal, so never cached by a shared cache
+  async volunteer(req: Request, res: Response) {
+    res.set("Cache-Control", "private, no-store").json({ data: await requestService.volunteerOverview(currentUser(req)) });
   },
   async dashboard(_req: Request, res: Response) {
     res.json({ data: await statsService.dashboardStats() });

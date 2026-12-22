@@ -61,8 +61,13 @@ export const mineQuerySchema = pageQuerySchema.extend({ status: statusFilter, ur
 // ?current=true -> only the ones whose donation time is still ahead
 const flag = optionalQuery(z.enum(["true", "false", "1", "0"], { error: "current must be true or false" })).transform((v) => v === "true" || v === "1");
 
+export const PENDING_SORTS = ["urgent", "soonest", "newest"] as const;
+export type PendingSort = (typeof PENDING_SORTS)[number];
+
 export const pendingQuerySchema = pageQuerySchema.extend({
   current: flag,
+  // an unknown sort just falls back to the default order
+  sort: z.enum(PENDING_SORTS).catch("urgent").default("urgent"),
   bloodGroup: bloodGroupQuery,
   districtId: optionalQuery(geoId),
   urgency: urgencyFilter,

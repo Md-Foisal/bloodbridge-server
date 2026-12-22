@@ -14,6 +14,8 @@ export interface DashboardStats {
   totalRequests: number;
   byStatus: Array<{ status: RequestStatus; count: number }>;
   daily: Array<{ date: string; count: number }>; // last 14 days, yyyy-mm-dd
+  peakDay: { date: string; count: number }; // busiest of those 14 days
+  averagePerDay: number; // requests per day over those 14 days, 1 decimal
   weekly: Array<{ week: string; count: number }>; // last 8 weeks, monday yyyy-mm-dd
   monthly: Array<{ month: string; count: number }>; // last 6 months, yyyy-mm
   bloodGroups: Array<{ bloodGroup: BloodGroup; count: number }>;
