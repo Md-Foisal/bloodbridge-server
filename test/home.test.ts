@@ -212,21 +212,29 @@ describe("stats band", () => {
     assert.equal(res.status, 200);
     assert.equal(res.headers.get("cache-control"), "public, max-age=60, s-maxage=60");
     const b = res.body.data;
-    assert.equal(b.months.length, 6);
-    assert.equal(b.months.at(-1), month);
-    assert.deepEqual(b.series.donorsJoined, [0, 0, 0, 1, 0, 1]);
-    assert.deepEqual(b.series.requestsPosted, [0, 1, 1, 0, 2, 1]);
-    assert.deepEqual(b.series.donationsDone, [0, 0, 0, 0, 1, 0]);
-    assert.deepEqual(b.thisMonth, { donorsJoined: 1, requestsPosted: 1, donationsDone: 0 });
-    assert.deepEqual(b.totals, { donors: 3, requests: 5, donations: 1 });
-    assert.deepEqual(b.requestsByStatus, { pending: 2, inprogress: 1, done: 1, canceled: 1 });
-    assert.equal(b.openNow, 1);
-    assert.equal(b.donorsByGroup.length, 8);
-    assert.deepEqual(b.donorsByGroup.find((g: { bloodGroup: string }) => g.bloodGroup === "O+"), { bloodGroup: "O+", count: 2 });
-    assert.equal(b.donorsByGroup.find((g: { bloodGroup: string }) => g.bloodGroup === "B+").count, 0, "blocked left out");
-    assert.deepEqual(b.coveredDistrictIds, ["1", "36", "47"]);
-    assert.equal(b.totalDistricts, 64);
-    assert.ok(b.thisWeek.donorsJoined >= 0 && "requestsPosted" in b.thisWeek && "donationsDone" in b.thisWeek);
+    const counts = (m: Array<{ month: string; count: number }>) => m.map((x) => x.count);
+    assert.equal(b.donors.monthly.length, 6);
+    assert.equal(b.donors.monthly.at(-1).month, month);
+    assert.equal(b.donors.monthly[0].month, addMonths(month, -5));
+    assert.deepEqual(counts(b.donors.monthly), [0, 0, 0, 1, 0, 1]);
+    assert.deepEqual(counts(b.requests.monthly), [0, 1, 1, 0, 2, 1]);
+    assert.deepEqual(counts(b.donations.monthly), [0, 0, 0, 0, 1, 0]);
+    assert.equal(b.donors.total, 3);
+    assert.equal(b.donors.thisMonth, 1);
+    assert.equal(b.requests.total, 5);
+    assert.equal(b.requests.thisMonth, 1);
+    assert.equal(b.donations.total, 1);
+    assert.equal(b.donations.thisMonth, 0);
+    assert.deepEqual(b.requests.byStatus, { pending: 2, inprogress: 1, done: 1, canceled: 1 });
+    assert.equal(b.requests.open, 1);
+    assert.deepEqual(b.donors.byGroup.map((g: { bloodGroup: string }) => g.bloodGroup), ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]);
+    assert.deepEqual(b.donors.byGroup.find((g: { bloodGroup: string }) => g.bloodGroup === "O+"), { bloodGroup: "O+", count: 2 });
+    assert.equal(b.donors.byGroup.find((g: { bloodGroup: string }) => g.bloodGroup === "B+").count, 0, "blocked left out");
+    assert.deepEqual(b.districts, { covered: ["1", "36", "47"], total: 64 });
+    for (const part of [b.donors, b.requests, b.donations]) assert.equal(typeof part.thisWeek, "number");
+    assert.ok(Math.abs(Date.parse(b.updatedAt) - Date.now()) < 60000);
+    // same donor count as /stats/public
+    assert.equal((await api.request("GET", "/api/stats/public")).body.data.donors, b.donors.total);
   });
 
   test("/stats/public keeps its fields", async () => {

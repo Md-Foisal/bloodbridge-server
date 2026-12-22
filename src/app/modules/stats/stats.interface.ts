@@ -47,18 +47,20 @@ export interface DistrictCoverage {
   donors: number;
 }
 
-type Trio = { donorsJoined: number; requestsPosted: number; donationsDone: number };
+type Monthly = Array<{ month: string; count: number }>; // 6, oldest first, this month last
 
 // everything the home page stats band needs in one call
 export interface StatsBand {
-  months: string[]; // last 6, "yyyy-mm", oldest first
-  series: { donorsJoined: number[]; requestsPosted: number[]; donationsDone: number[] };
-  thisMonth: Trio;
-  thisWeek: Trio; // last 7 days
-  totals: { donors: number; requests: number; donations: number };
-  requestsByStatus: { pending: number; inprogress: number; done: number; canceled: number };
-  openNow: number; // pending and the donation time is still ahead
-  donorsByGroup: Array<{ bloodGroup: BloodGroup; count: number }>;
-  coveredDistrictIds: string[];
-  totalDistricts: number;
+  donors: { total: number; thisMonth: number; thisWeek: number; monthly: Monthly; byGroup: Array<{ bloodGroup: BloodGroup; count: number }> };
+  requests: {
+    total: number;
+    thisMonth: number;
+    thisWeek: number;
+    monthly: Monthly;
+    open: number; // pending and the donation time is still ahead
+    byStatus: { pending: number; inprogress: number; done: number; canceled: number };
+  };
+  donations: { total: number; thisMonth: number; thisWeek: number; monthly: Monthly };
+  districts: { covered: string[]; total: number };
+  updatedAt: Date;
 }

@@ -226,23 +226,39 @@ async function band(): Promise<StatsBand> {
   // a donation counts in the month it was marked done
   const doneAt = doneDocs.map((r) => new Date(r.statusHistory?.filter((h) => h.status === "done").at(-1)?.at ?? r.updatedAt));
   const doneBuckets: Bucket[] = months.map((month) => ({ _id: month, count: doneAt.filter((d) => dhakaDate(d).startsWith(month)).length }));
-  const series = (buckets: Bucket[]) => fill(months, buckets).map((b) => b.count);
+  const monthly = (buckets: Bucket[]) => fill(months, buckets).map(({ key, count }) => ({ month: key, count }));
   const statusCount = (s: string) => statusRows.find((r) => r._id === s)?.count ?? 0;
+  const donorsMonthly = monthly(joined);
+  const requestsMonthly = monthly(posted);
+  const donationsMonthly = monthly(doneBuckets);
 
-  const donorsJoined = series(joined);
-  const requestsPosted = series(posted);
-  const donationsDone = series(doneBuckets);
   return {
-    months,
-    series: { donorsJoined, requestsPosted, donationsDone },
-    thisMonth: { donorsJoined: donorsJoined.at(-1)!, requestsPosted: requestsPosted.at(-1)!, donationsDone: donationsDone.at(-1)! },
-    thisWeek: { donorsJoined: weekJoined, requestsPosted: weekPosted, donationsDone: doneAt.filter((d) => d >= weekFrom).length },
-    totals: { donors, requests: statusRows.reduce((n, r) => n + r.count, 0), donations: doneDocs.length },
-    requestsByStatus: { pending: statusCount("pending"), inprogress: statusCount("inprogress"), done: statusCount("done"), canceled: statusCount("canceled") },
-    openNow,
-    donorsByGroup: fill([...BLOOD_GROUPS], groupRows).map(({ key, count }) => ({ bloodGroup: key as BloodGroup, count })),
-    coveredDistrictIds: districtIds.filter((id): id is string => typeof id === "string" && !!geoService.district(id)).sort((a, b) => Number(a) - Number(b)),
-    totalDistricts: geoService.districts().length,
+    donors: {
+      total: donors,
+      thisMonth: donorsMonthly.at(-1)!.count,
+      thisWeek: weekJoined,
+      monthly: donorsMonthly,
+      byGroup: fill([...BLOOD_GROUPS], groupRows).map(({ key, count }) => ({ bloodGroup: key as BloodGroup, count })),
+    },
+    requests: {
+      total: statusRows.reduce((n, r) => n + r.count, 0),
+      thisMonth: requestsMonthly.at(-1)!.count,
+      thisWeek: weekPosted,
+      monthly: requestsMonthly,
+      open: openNow,
+      byStatus: { pending: statusCount("pending"), inprogress: statusCount("inprogress"), done: statusCount("done"), canceled: statusCount("canceled") },
+    },
+    donations: {
+      total: doneDocs.length,
+      thisMonth: donationsMonthly.at(-1)!.count,
+      thisWeek: doneAt.filter((d) => d >= weekFrom).length,
+      monthly: donationsMonthly,
+    },
+    districts: {
+      covered: districtIds.filter((id): id is string => typeof id === "string" && !!geoService.district(id)).sort((a, b) => Number(a) - Number(b)),
+      total: geoService.districts().length,
+    },
+    updatedAt: new Date(),
   };
 }
 
