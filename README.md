@@ -22,6 +22,7 @@ The name comes from `SITE_NAME` in `.env` (see `src/app/config`), so it shows up
 - **Dashboard stats**: total donors, total funding, total requests, requests per status and blood group, and daily (14 days), weekly (8 weeks) and monthly (6 months) charts, all grouped in Dhaka time with MongoDB aggregation.
 - **AI chatbot** with Google Gemini. Answers stream back as plain text. It only talks about blood donation and always tells people to see a doctor for personal medical advice.
 - **Next eligible date**: donors can give blood again 90 days after their last donation. The date moves forward by itself when a request they donated to is marked done, and the profile shows how many donations they made. Donor search lists the ones who can donate today first, nobody is hidden.
+- **Availability and donation history**: donors can switch "available to donate" off (they move to the end of the search), and the profile lists every donation they made with when they accepted it, for the timeline and badges.
 - **Urgency**: every request is critical, urgent or normal. The public list shows critical ones first, then the nearest donation time.
 - **Notifications**: the requester hears when someone offers to donate, requester and donor hear when a request is done or canceled, and users hear when an admin changes their role or blocks them.
 - **Contact form** messages saved for the admin.
@@ -41,6 +42,7 @@ All routes start with `/api`. Lists come back as `{ data, meta: { page, limit, t
 | POST | `/contact` | public |
 | POST | `/chat` | public (streamed text) |
 | GET / PATCH | `/users/me` | logged in |
+| GET | `/users/me/donations` | logged in |
 | POST | `/requests` | logged in, active |
 | GET | `/requests/mine?status&urgency&page&limit` | logged in |
 | GET | `/requests/mine/recent` | logged in |
