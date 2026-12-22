@@ -10,6 +10,10 @@ export type UserStatus = (typeof USER_STATUSES)[number];
 export const REQUEST_STATUSES = ["pending", "inprogress", "done", "canceled"] as const;
 export type RequestStatus = (typeof REQUEST_STATUSES)[number];
 
+// most urgent first, the order the public list uses
+export const URGENCIES = ["critical", "urgent", "normal"] as const;
+export type Urgency = (typeof URGENCIES)[number];
+
 // bangladesh is utc+6 all year, no daylight saving
 export const TIME_ZONE = "Asia/Dhaka";
 export const DHAKA_OFFSET_MS = 6 * 60 * 60 * 1000;

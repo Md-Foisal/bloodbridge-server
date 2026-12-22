@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { REQUEST_STATUSES } from "../../utils/constants.js";
+import { REQUEST_STATUSES, URGENCIES } from "../../utils/constants.js";
 import { dhakaDate, isRealDate } from "../../utils/dates.js";
 import { pageQuerySchema } from "../../utils/pagination.js";
 import { bloodGroupQuery, bloodGroupSchema, geoId, optionalQuery } from "../../utils/zod.js";
@@ -33,11 +33,13 @@ const requestFields = {
   donationDate,
   donationTime,
   requestMessage: text("Request message", 10, 1000),
+  urgency: z.enum(URGENCIES, { error: "Urgency must be critical, urgent or normal" }),
 };
 
 export const createRequestSchema = z.object({
   ...requestFields,
   donationDate: donationDate.refine(notInPast, "Donation date can't be in the past"),
+  urgency: requestFields.urgency.default("normal"),
 });
 
 // every field optional on edit, the past date check runs in the service only if the date changed
@@ -52,11 +54,14 @@ export const statusSchema = z.object({
 
 export const statusFilter = optionalQuery(z.enum(REQUEST_STATUSES, { error: "Unknown status filter" }));
 
-export const mineQuerySchema = pageQuerySchema.extend({ status: statusFilter });
+export const urgencyFilter = optionalQuery(z.enum(URGENCIES, { error: "Unknown urgency filter" }));
+
+export const mineQuerySchema = pageQuerySchema.extend({ status: statusFilter, urgency: urgencyFilter });
 
 export const pendingQuerySchema = pageQuerySchema.extend({
   bloodGroup: bloodGroupQuery,
   districtId: optionalQuery(geoId),
+  urgency: urgencyFilter,
 });
 
 export const allQuerySchema = pageQuerySchema.extend({
@@ -64,6 +69,7 @@ export const allQuerySchema = pageQuerySchema.extend({
   bloodGroup: bloodGroupQuery,
   districtId: optionalQuery(geoId),
   search: optionalQuery(z.string().trim().max(80)),
+  urgency: urgencyFilter,
 });
 
 export type CreateRequestInput = z.infer<typeof createRequestSchema>;

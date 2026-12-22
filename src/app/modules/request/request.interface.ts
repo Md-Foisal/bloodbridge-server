@@ -1,5 +1,5 @@
 import type { ObjectId } from "mongodb";
-import type { BloodGroup, RequestStatus } from "../../utils/constants.js";
+import type { BloodGroup, RequestStatus, Urgency } from "../../utils/constants.js";
 
 export interface RequestDonor {
   id: string;
@@ -29,6 +29,7 @@ export interface DonationRequestDoc {
   donationDate: string; // yyyy-mm-dd
   donationTime: string; // HH:mm
   requestMessage: string;
+  urgency?: Urgency; // old requests have none, they count as normal
   status: RequestStatus;
   donor?: RequestDonor;
   statusHistory: StatusChange[];
