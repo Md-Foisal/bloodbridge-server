@@ -9,5 +9,6 @@ export interface PublicDonor {
   district: string | null;
   upazila: string | null;
   eligible: boolean;
+  available: boolean;
   nextEligibleAt: string | null;
 }
