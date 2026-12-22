@@ -119,3 +119,27 @@ describe("faces", () => {
     assert.equal((await api.request("GET", "/api/stats/faces?limit=50")).body.data.length, 5);
   });
 });
+
+describe("coverage map", () => {
+  test("donors per district for one group, blocked left out, counts only, cached", async () => {
+    await api.users.deleteMany({});
+    await api.as("donor", { bloodGroup: "O-", districtId: "47" });
+    await api.as("volunteer", { bloodGroup: "O-", districtId: "47" });
+    await api.as("donor", { bloodGroup: "O-", districtId: "1" });
+    await api.as("donor", { bloodGroup: "O-", districtId: "36", status: "blocked" });
+    await api.as("donor", { bloodGroup: "O+", districtId: "36" });
+
+    const res = await api.request("GET", "/api/stats/coverage?bloodGroup=O-");
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("cache-control"), "public, max-age=60, s-maxage=60");
+    assert.deepEqual(res.body.data, [
+      { districtId: "47", donors: 2 },
+      { districtId: "1", donors: 1 },
+    ]);
+    // a "+" the client forgot to encode still works
+    assert.deepEqual((await api.request("GET", "/api/stats/coverage?bloodGroup=O+")).body.data, [{ districtId: "36", donors: 1 }]);
+    // no group = everyone
+    assert.equal((await api.request("GET", "/api/stats/coverage")).body.data.reduce((n: number, d: { donors: number }) => n + d.donors, 0), 4);
+    assert.equal((await api.request("GET", "/api/stats/coverage?bloodGroup=XO")).status, 400);
+  });
+});

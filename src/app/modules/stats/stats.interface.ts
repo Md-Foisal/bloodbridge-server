@@ -40,3 +40,9 @@ export interface ActivityEvent {
   district: string | null;
   at: Date;
 }
+
+// how many donors live in each district, for the map
+export interface DistrictCoverage {
+  districtId: string;
+  donors: number;
+}

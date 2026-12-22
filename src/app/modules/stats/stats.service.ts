@@ -3,7 +3,8 @@ import type { UserDoc } from "../user/user.interface.js";
 import { fundingsCol, requestsCol, usersCol } from "../../config/collections.js";
 import { BLOOD_GROUPS, REQUEST_STATUSES, TIME_ZONE } from "../../utils/constants.js";
 import { addDays, addMonths, dhakaDate, dhakaDayStart, mondayOf } from "../../utils/dates.js";
-import type { ActivityEvent, DashboardStats, GroupNeed, NeedLevel, PublicStats } from "./stats.interface.js";
+import type { BloodGroup } from "../../utils/constants.js";
+import type { ActivityEvent, DistrictCoverage, DashboardStats, GroupNeed, NeedLevel, PublicStats } from "./stats.interface.js";
 
 type Bucket = { _id: string; count: number };
 
@@ -183,4 +184,16 @@ async function faces(limit: number): Promise<string[]> {
   return [...new Set(rows.map((r) => r.image))].slice(0, limit);
 }
 
-export const statsService = { publicStats, dashboardStats, need, activity, faces };
+// donors per district (all groups or one), counts only. blocked accounts are left out
+async function coverage(bloodGroup?: BloodGroup): Promise<DistrictCoverage[]> {
+  const rows = await (await usersCol())
+    .aggregate<{ _id: string; donors: number }>([
+      { $match: { status: { $ne: "blocked" }, districtId: { $type: "string", $ne: "" }, ...(bloodGroup ? { bloodGroup } : {}) } },
+      { $group: { _id: "$districtId", donors: { $sum: 1 } } },
+      { $sort: { donors: -1, _id: 1 } },
+    ])
+    .toArray();
+  return rows.map((r) => ({ districtId: r._id, donors: r.donors }));
+}
+
+export const statsService = { publicStats, dashboardStats, need, activity, faces, coverage };
