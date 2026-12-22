@@ -192,7 +192,7 @@ async function need(): Promise<GroupNeed[]> {
       score,
       level: needLevel(criticalCount, score),
       readyCount: countIn(ready, bloodGroup),
-      openDayAgo: countIn(openBefore, bloodGroup),
+      openAgo: countIn(openBefore, bloodGroup),
     };
   });
 }

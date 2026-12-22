@@ -32,7 +32,7 @@ export interface GroupNeed {
   score: number; // critical 3, urgent 2, normal 1
   level: NeedLevel;
   readyCount: number; // donors who could give today, same as band donors.availableByGroup
-  openDayAgo: number; // open count 24 hours ago, for the trend arrow
+  openAgo: number; // open count 24 hours ago, for the trend arrow
 }
 
 export type ActivityType = "request_posted" | "donation_done" | "donor_joined";
