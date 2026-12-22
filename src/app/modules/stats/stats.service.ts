@@ -2,7 +2,7 @@ import type { Filter } from "mongodb";
 import type { UserDoc } from "../user/user.interface.js";
 import { fundingsCol, requestsCol, usersCol } from "../../config/collections.js";
 import { BLOOD_GROUPS, REQUEST_STATUSES, TIME_ZONE } from "../../utils/constants.js";
-import { addDays, addMonths, dhakaDate, dhakaDayStart, mondayOf } from "../../utils/dates.js";
+import { addDays, addMonths, dhakaDate, dhakaDayStart, mondayOf, stillAheadFilter } from "../../utils/dates.js";
 import type { BloodGroup } from "../../utils/constants.js";
 import type { ActivityEvent, DistrictCoverage, DashboardStats, GroupNeed, NeedLevel, PublicStats } from "./stats.interface.js";
 
@@ -117,7 +117,8 @@ export function needLevel(criticalCount: number, score: number): NeedLevel {
 async function need(): Promise<GroupNeed[]> {
   const rows = await (await requestsCol())
     .aggregate<{ _id: { bloodGroup: string; urgency: keyof typeof WEIGHT }; count: number }>([
-      { $match: { status: "pending" } },
+      // "right now" numbers: pending and the donation time has not passed yet
+      { $match: { status: "pending", ...stillAheadFilter() } },
       { $group: { _id: { bloodGroup: "$bloodGroup", urgency: { $ifNull: ["$urgency", "normal"] } }, count: { $sum: 1 } } },
     ])
     .toArray();
