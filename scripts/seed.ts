@@ -1,4 +1,4 @@
-// fills the database with demo data: 3 demo accounts, 40 donors, 45 donation requests
+// fills the database with demo data: 3 demo accounts, 80 donors all over the country, 45 donation requests
 // over the last 6 months, 25 paid fundings, a few contact messages and notifications
 // for the demo accounts.
 //
@@ -16,7 +16,20 @@ import type { DonationRequestDoc, StatusChange } from "../src/app/modules/reques
 import type { Role, RequestStatus, Urgency } from "../src/app/utils/constants.js";
 import { addDays, dhakaDate, dhakaDayStart, readableDateTime } from "../src/app/utils/dates.js";
 import { hashPassword } from "./password.js";
-import { cardTypes, contactMessages, demoPeople, fundAmounts, hospitals, messages, people, recipients, type Person } from "./seed-data.js";
+import {
+  cardTypes,
+  contactMessages,
+  demoPeople,
+  firstNames,
+  fundAmounts,
+  groupWeights,
+  hospitals,
+  lastNames,
+  messages,
+  people,
+  recipients,
+  type Person,
+} from "./seed-data.js";
 
 const passwords = {
   admin: process.env.SEED_ADMIN_PASSWORD,
@@ -53,6 +66,33 @@ function place(districtName: string) {
   return { district, upazila };
 }
 
+// 40 more donors, at least one in most districts, so the coverage map has something everywhere.
+// own random numbers, so adding them does not change the rest of the demo data
+function countryDonors(count: number): Person[] {
+  let s = 7919;
+  const r = () => (s = (s * 48271) % 2147483647) / 2147483647;
+  const total = groupWeights.reduce((n, [, w]) => n + w, 0);
+  const group = () => {
+    let roll = r() * total;
+    for (const [g, w] of groupWeights) if ((roll -= w) < 0) return g;
+    return "B+" as const;
+  };
+  const covered = new Set(people.map((p) => p.district));
+  const districts = geoService.districts().map((d) => d.name);
+  // uncovered districts first, then the rest again
+  const order = [...districts.filter((d) => !covered.has(d)), ...districts.filter((d) => covered.has(d))];
+  const used = new Set(people.map((p) => p.name));
+  const list: Person[] = [];
+  for (let i = 0; list.length < count; i++) {
+    const gender = r() < 0.5 ? "men" : "women";
+    const name = `${firstNames[gender][Math.floor(r() * 20)]} ${lastNames[Math.floor(r() * lastNames.length)]}`;
+    if (used.has(name)) continue;
+    used.add(name);
+    list.push({ name, gender, bloodGroup: group(), district: order[list.length % order.length] });
+  }
+  return list;
+}
+
 type SeedUser = { _id: ObjectId; name: string; email: string; person: Person; role: Role };
 
 async function clearOldSeed(db: Db) {
@@ -75,7 +115,7 @@ async function createUsers(db: Db) {
     { person: demoPeople.admin, role: "admin", email: `admin@${domain}`, password: passwords.admin! },
     { person: demoPeople.volunteer, role: "volunteer", email: `volunteer@${domain}`, password: passwords.volunteer! },
     { person: demoPeople.donor, role: "donor", email: `donor@${domain}`, password: passwords.donor! },
-    ...people.map((person) => ({
+    ...[...people, ...countryDonors(40)].map((person) => ({
       person,
       role: "donor" as Role,
       email: `${person.name.toLowerCase().replace(/[^a-z]+/g, ".")}@${domain}`,

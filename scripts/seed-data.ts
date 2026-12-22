@@ -120,3 +120,14 @@ export const contactMessages = [
 
 export const cardTypes = ["BKASH-BKash", "NAGAD-Nagad", "VISA-Dutch Bangla", "MASTER-BRAC Bank", "DBBLMOBILEB-Dbbl Mobile Banking", "ROCKET-Rocket"];
 export const fundAmounts = [200, 300, 500, 500, 500, 1000, 1000, 1000, 1500, 2000, 2500, 3000, 5000];
+
+// name parts for the extra donors spread over the whole country (for the coverage map)
+export const firstNames = {
+  men: ["Ahsan", "Biplob", "Delowar", "Emon", "Faisal", "Hasan", "Iqbal", "Jahid", "Kawsar", "Liton", "Mamun", "Nayeem", "Obaidul", "Parvez", "Rashed", "Sohel", "Tarek", "Ujjal", "Wasim", "Yeasin"],
+  women: ["Anika", "Beauty", "Dilruba", "Eshita", "Fatema", "Habiba", "Ishrat", "Jesmin", "Kaniz", "Lipi", "Marufa", "Nabila", "Orpa", "Popy", "Rifat", "Sanjida", "Tamanna", "Urmi", "Wahida", "Zakia"],
+};
+export const lastNames = ["Ahmed", "Akter", "Alam", "Biswas", "Chowdhury", "Hossain", "Islam", "Khan", "Mia", "Molla", "Rahman", "Sarkar", "Sheikh", "Talukder", "Uddin"];
+// rough share of each group in bangladesh, negatives bumped a little so they show on the map
+export const groupWeights: Array<[BloodGroup, number]> = [
+  ["B+", 28], ["O+", 27], ["A+", 20], ["AB+", 9], ["O-", 4], ["A-", 4], ["B-", 5], ["AB-", 3],
+];
