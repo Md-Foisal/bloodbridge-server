@@ -1,0 +1,31 @@
+import { DHAKA_OFFSET_MS } from "./constants.js";
+
+// "yyyy-mm-dd" for a moment, as seen on a clock in dhaka
+export const dhakaDate = (at: Date | number = Date.now()) => new Date(Number(at) + DHAKA_OFFSET_MS).toISOString().slice(0, 10);
+
+// start of a dhaka day as a real Date
+export const dhakaDayStart = (yyyyMmDd: string) => new Date(Date.parse(`${yyyyMmDd}T00:00:00Z`) - DHAKA_OFFSET_MS);
+
+export function addDays(yyyyMmDd: string, days: number) {
+  const d = new Date(`${yyyyMmDd}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+// monday of the week a day is in
+export function mondayOf(yyyyMmDd: string) {
+  const day = new Date(`${yyyyMmDd}T00:00:00Z`).getUTCDay(); // 0 sunday
+  return addDays(yyyyMmDd, -((day + 6) % 7));
+}
+
+export function addMonths(yyyyMm: string, months: number) {
+  const [y, m] = yyyyMm.split("-").map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + months, 1));
+  return d.toISOString().slice(0, 7);
+}
+
+// real calendar date check, "2026-02-30" is not ok
+export function isRealDate(yyyyMmDd: string) {
+  const d = new Date(`${yyyyMmDd}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === yyyyMmDd;
+}

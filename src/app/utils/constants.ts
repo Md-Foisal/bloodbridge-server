@@ -1,0 +1,15 @@
+export const BLOOD_GROUPS = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"] as const;
+export type BloodGroup = (typeof BLOOD_GROUPS)[number];
+
+export const ROLES = ["donor", "volunteer", "admin"] as const;
+export type Role = (typeof ROLES)[number];
+
+export const USER_STATUSES = ["active", "blocked"] as const;
+export type UserStatus = (typeof USER_STATUSES)[number];
+
+export const REQUEST_STATUSES = ["pending", "inprogress", "done", "canceled"] as const;
+export type RequestStatus = (typeof REQUEST_STATUSES)[number];
+
+// bangladesh is utc+6 all year, no daylight saving
+export const TIME_ZONE = "Asia/Dhaka";
+export const DHAKA_OFFSET_MS = 6 * 60 * 60 * 1000;
