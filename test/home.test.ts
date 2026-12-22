@@ -143,3 +143,40 @@ describe("coverage map", () => {
     assert.equal((await api.request("GET", "/api/stats/coverage?bloodGroup=XO")).status, 400);
   });
 });
+
+describe("right now: donation time still ahead", () => {
+  test("stillAheadFilter uses dhaka time and treats a missing time as end of day", async () => {
+    const { stillAheadFilter } = await import("../src/app/utils/dates.js");
+    // 2026-12-23 09:15 in dhaka = 03:15 utc
+    const at = Date.parse("2026-12-23T03:15:00Z");
+    const f = stillAheadFilter(at) as { $or: Array<Record<string, unknown>> };
+    assert.deepEqual(f.$or[0], { donationDate: { $gt: "2026-12-23" } });
+    assert.deepEqual(f.$or[1], { donationDate: "2026-12-23", $or: [{ donationTime: { $gt: "09:15" } }, { donationTime: { $in: ["", null] } }] });
+  });
+
+  test("pending?current=true and /stats/need skip asks whose time has passed", async () => {
+    const { addDays, dhakaDate } = await import("../src/app/utils/dates.js");
+    await api.requests.deleteMany({});
+    const owner = await api.as("donor");
+    const today = dhakaDate();
+    await api.addRequest(owner, { recipientName: "tomorrow", donationDate: addDays(today, 1), bloodGroup: "A-", urgency: "critical" });
+    await api.addRequest(owner, { recipientName: "yesterday", donationDate: addDays(today, -1), bloodGroup: "A-", urgency: "critical" });
+    await api.addRequest(owner, { recipientName: "today-late", donationDate: today, donationTime: "23:59", bloodGroup: "A-", urgency: "critical" });
+    await api.addRequest(owner, { recipientName: "today-early", donationDate: today, donationTime: "00:00", bloodGroup: "A-" });
+    await api.addRequest(owner, { recipientName: "today-no-time", donationDate: today, donationTime: "", bloodGroup: "A-" });
+
+    const names = async (q: string) =>
+      (await api.request("GET", `/api/requests/pending${q}`)).body.data.map((r: { recipientName: string }) => r.recipientName).sort();
+    // the default list stays as it was
+    assert.equal((await names("")).length, 5);
+    assert.equal((await names("?current=false")).length, 5);
+    // 23:59 and 00:00 could only flip in the first/last minute of the day in dhaka
+    assert.deepEqual(await names("?current=true"), ["today-late", "today-no-time", "tomorrow"]);
+    assert.deepEqual(await names("?current=1&urgency=critical"), ["today-late", "tomorrow"]);
+    assert.equal((await api.request("GET", "/api/requests/pending?current=maybe")).status, 400);
+
+    const need = (await api.request("GET", "/api/stats/need")).body.data.find((g: { bloodGroup: string }) => g.bloodGroup === "A-");
+    assert.equal(need.openCount, 3);
+    assert.equal(need.criticalCount, 2);
+  });
+});
