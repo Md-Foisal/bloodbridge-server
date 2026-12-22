@@ -40,13 +40,14 @@ All routes start with `/api`. Lists come back as `{ data, meta: { page, limit, t
 | --- | --- | --- |
 | GET | `/geo/districts` | public |
 | GET | `/geo/upazilas?districtId=` | public |
-| GET | `/requests/pending?page&limit&bloodGroup&districtId&urgency` | public |
+| GET | `/requests/pending?page&limit&bloodGroup&districtId&urgency&current&sort` (sort: urgent, soonest, newest; `meta.counts` has open/critical/urgent) | public |
 | GET | `/donors/search?bloodGroup&districtId&upazilaId` | public |
 | GET | `/stats/public` | public |
 | GET | `/stats/need` | public (cached 60 s) |
 | GET | `/stats/activity?limit` | public (cached 60 s) |
 | GET | `/stats/coverage?bloodGroup` | public (cached 60 s) |
 | GET | `/stats/faces?limit` | public (cached 60 s) |
+| GET | `/stats/band?range` (7d, 6m, all) | public (cached 60 s) |
 | POST | `/contact` | public |
 | POST | `/chat` | public (streamed text) |
 | GET / PATCH | `/users/me` | logged in |
@@ -65,6 +66,7 @@ All routes start with `/api`. Lists come back as `{ data, meta: { page, limit, t
 | POST | `/fundings/ssl/success`, `/fail`, `/cancel`, `/ipn` | SSLCommerz |
 | GET | `/requests?status&urgency&search&bloodGroup&districtId&page&limit` | volunteer, admin |
 | GET | `/stats/dashboard` | volunteer, admin |
+| GET | `/stats/volunteer` (needs a volunteer today, requests I handled, pending queue) | volunteer, admin |
 | GET | `/admin/users?status&role&search&page&limit` | admin |
 | PATCH | `/admin/users/:id/status`, `/admin/users/:id/role` | admin |
 | GET | `/contact` | admin |
