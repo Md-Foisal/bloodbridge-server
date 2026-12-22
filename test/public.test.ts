@@ -32,7 +32,7 @@ describe("donor search", () => {
     const group = await api.request("GET", "/api/donors/search?bloodGroup=B-");
     assert.deepEqual(group.body.data.map((d: { name: string }) => d.name), ["Hasib", "Rakib", "Sumaiya"]);
     assert.equal(group.body.data[0].email, undefined);
-    assert.deepEqual(Object.keys(group.body.data[0]).sort(), ["bloodGroup", "district", "eligible", "id", "image", "name", "nextEligibleAt", "upazila"]);
+    assert.deepEqual(Object.keys(group.body.data[0]).sort(), ["available", "bloodGroup", "district", "eligible", "id", "image", "name", "nextEligibleAt", "upazila"]);
 
     assert.equal((await api.request("GET", "/api/donors/search?bloodGroup=B-&districtId=47")).body.data.length, 2);
     assert.equal((await api.request("GET", "/api/donors/search?bloodGroup=B-&districtId=47&upazilaId=369")).body.data.length, 1);

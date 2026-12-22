@@ -13,8 +13,8 @@ describe("profile", () => {
     const donor = await api.as("donor");
     const { body } = await donor.get("/api/users/me");
     assert.deepEqual(Object.keys(body.data).sort(), [
-      "bloodGroup", "createdAt", "district", "districtId", "donationsCount", "eligible", "email", "id", "image",
-      "lastDonatedAt", "name", "nextEligibleAt", "role", "status", "upazila", "upazilaId",
+      "available", "bloodGroup", "createdAt", "district", "districtId", "donationsCount", "eligible", "email", "id", "image",
+      "lastDonatedAt", "memberSince", "name", "nextEligibleAt", "requestsCreated", "role", "status", "upazila", "upazilaId",
     ]);
     assert.equal(body.data.role, "donor");
   });
