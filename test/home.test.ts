@@ -1,0 +1,93 @@
+import assert from "node:assert/strict";
+import { after, before, describe, test } from "node:test";
+import { needLevel } from "../src/app/modules/stats/stats.service.js";
+import { startApi, type Api } from "./setup.js";
+
+let api: Api;
+before(async () => {
+  api = await startApi();
+});
+after(() => api.stop());
+
+describe("blood need per group", () => {
+  test("level rules", () => {
+    assert.equal(needLevel(0, 0), "normal");
+    assert.equal(needLevel(0, 2), "normal");
+    assert.equal(needLevel(0, 3), "high");
+    assert.equal(needLevel(1, 3), "high");
+    assert.equal(needLevel(2, 6), "critical");
+    assert.equal(needLevel(0, 6), "critical");
+  });
+
+  test("all 8 groups from pending requests only, weighted by urgency, cached a minute", async () => {
+    await api.requests.deleteMany({});
+    const owner = await api.as("donor");
+    await api.addRequest(owner, { bloodGroup: "O-", urgency: "critical" });
+    await api.addRequest(owner, { bloodGroup: "O-", urgency: "critical" });
+    await api.addRequest(owner, { bloodGroup: "A+", urgency: "urgent" });
+    await api.addRequest(owner, { bloodGroup: "A+" }); // old one without urgency = normal
+    await api.addRequest(owner, { bloodGroup: "B+" });
+    await api.addRequest(owner, { bloodGroup: "B+", urgency: "critical", status: "inprogress" });
+    await api.addRequest(owner, { bloodGroup: "AB-", urgency: "critical", status: "done" });
+
+    const res = await api.request("GET", "/api/stats/need");
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("cache-control"), "public, max-age=60, s-maxage=60");
+    const byGroup = Object.fromEntries(res.body.data.map((g: { bloodGroup: string }) => [g.bloodGroup, g]));
+    assert.equal(res.body.data.length, 8);
+    assert.deepEqual(byGroup["O-"], { bloodGroup: "O-", openCount: 2, criticalCount: 2, urgentCount: 0, score: 6, level: "critical" });
+    assert.deepEqual(byGroup["A+"], { bloodGroup: "A+", openCount: 2, criticalCount: 0, urgentCount: 1, score: 3, level: "high" });
+    assert.deepEqual(byGroup["B+"], { bloodGroup: "B+", openCount: 1, criticalCount: 0, urgentCount: 0, score: 1, level: "normal" });
+    assert.deepEqual(byGroup["AB-"], { bloodGroup: "AB-", openCount: 0, criticalCount: 0, urgentCount: 0, score: 0, level: "normal" });
+  });
+});
+
+describe("activity feed", () => {
+  test("newest events of all three kinds, no names or emails", async () => {
+    await api.requests.deleteMany({});
+    await api.users.deleteMany({});
+    const t = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60000);
+    const owner = await api.as("donor", { createdAt: t(500), bloodGroup: "A-", district: "Sylhet" });
+    await api.as("donor", { createdAt: t(5), bloodGroup: "O+", district: "Khulna" });
+    await api.as("donor", { createdAt: t(1), bloodGroup: "B-", district: "Rajshahi", status: "blocked" });
+    await api.addRequest(owner, { createdAt: t(30), bloodGroup: "AB+", recipientDistrict: "Dhaka", recipientName: "Secret Name" });
+    await api.addRequest(owner, {
+      createdAt: t(300),
+      updatedAt: t(10),
+      status: "done",
+      bloodGroup: "O-",
+      recipientDistrict: "Cumilla",
+      donor: { id: "x", name: "Hidden Donor", email: "hidden@mail.com" },
+      statusHistory: [
+        { status: "pending", at: t(300), by: "a" },
+        { status: "inprogress", at: t(200), by: "x" },
+        { status: "done", at: t(10), by: "a" },
+      ],
+    });
+
+    const res = await api.request("GET", "/api/stats/activity");
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("cache-control"), "public, max-age=60, s-maxage=60");
+    const events = res.body.data;
+    assert.deepEqual(
+      events.slice(0, 3).map((e: { type: string; bloodGroup: string; district: string }) => [e.type, e.bloodGroup, e.district]),
+      [
+        ["donor_joined", "O+", "Khulna"],
+        ["donation_done", "O-", "Cumilla"],
+        ["request_posted", "AB+", "Dhaka"],
+      ],
+    );
+    assert.ok(events.every((e: object) => Object.keys(e).sort().join() === "at,bloodGroup,district,type"));
+    assert.doesNotMatch(res.text, /Secret|Hidden|@/);
+    assert.ok(!events.some((e: { district: string }) => e.district === "Rajshahi"), "blocked users are left out");
+  });
+
+  test("8 by default, limit up to 20", async () => {
+    const owner = await api.as("donor");
+    for (let i = 0; i < 25; i++) await api.addRequest(owner, { createdAt: new Date(Date.now() - i * 1000) });
+    assert.equal((await api.request("GET", "/api/stats/activity")).body.data.length, 8);
+    assert.equal((await api.request("GET", "/api/stats/activity?limit=3")).body.data.length, 3);
+    assert.equal((await api.request("GET", "/api/stats/activity?limit=500")).body.data.length, 8);
+    assert.equal((await api.request("GET", "/api/stats/activity?limit=20")).body.data.length, 20);
+  });
+});
