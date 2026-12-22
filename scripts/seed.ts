@@ -293,6 +293,23 @@ async function setLastDonations(db: Db, users: SeedUser[], requests: DonationReq
   return last.size;
 }
 
+// a few people who never asked for or gave blood here joined in the last two weeks,
+// so the home page feed shows new donors next to requests and donations
+async function recentJoins(db: Db, users: SeedUser[], requests: DonationRequestDoc[]) {
+  const involved = new Set(requests.flatMap((r) => [r.requesterId.toHexString(), r.donor?.id ?? ""]));
+  const quiet = users.slice(3).filter((u) => !involved.has(u._id.toHexString())).slice(0, 6);
+  await Promise.all(
+    quiet.map((u, i) => {
+      const at = new Date(Date.now() - (i * 2 + 1) * DAY - between(1, 20) * HOUR);
+      return Promise.all([
+        db.collection("user").updateOne({ _id: u._id }, { $set: { createdAt: at, updatedAt: at } }),
+        db.collection("account").updateOne({ userId: u._id }, { $set: { createdAt: at, updatedAt: at } }),
+      ]);
+    }),
+  );
+  return quiet.length;
+}
+
 // a few notes so the bell of each demo account is not empty
 function createNotifications(users: SeedUser[], requests: Array<DonationRequestDoc & { _id?: ObjectId }>) {
   const [admin, volunteer, demoDonor] = users;
@@ -334,6 +351,7 @@ try {
   const { insertedIds } = await db.collection("donationRequests").insertMany(requests);
   requests.forEach((r, i) => Object.assign(r, { _id: insertedIds[i] }));
   const withLastDonation = await setLastDonations(db, users, requests);
+  const joinedRecently = await recentJoins(db, users, requests);
   await db.collection("notifications").insertMany(createNotifications(users, requests));
   await db.collection("fundings").insertMany(fundings);
   await db.collection("contactMessages").insertMany(
@@ -351,7 +369,7 @@ try {
   console.log(
     `requests: ${requests.length} (pending ${count("pending")}, inprogress ${count("inprogress")}, done ${count("done")}, canceled ${count("canceled")})`,
   );
-  console.log(`donors with a last donation date: ${withLastDonation}`);
+  console.log(`donors with a last donation date: ${withLastDonation}, joined in the last 2 weeks: ${joinedRecently}`);
   console.log(
     `urgency: critical ${requests.filter((r) => r.urgency === "critical").length}, urgent ${requests.filter((r) => r.urgency === "urgent").length}`,
   );
