@@ -46,6 +46,36 @@ describe("public pending list: sort and counts", () => {
   });
 });
 
+describe("public pending list keeps people's details private", () => {
+  test("only the card fields, never requester, address, message, donor or history", async () => {
+    const owner = await api.as("donor");
+    await api.addRequest(owner, {
+      recipientName: "private-check",
+      urgency: "critical",
+      donor: { id: "x", name: "Someone", email: "someone@test.dev" },
+    });
+    const allowed = [
+      "_id", "recipientName", "recipientDistrictId", "recipientDistrict", "recipientUpazilaId", "recipientUpazila",
+      "hospitalName", "bloodGroup", "donationDate", "donationTime", "urgency", "status", "createdAt",
+    ].sort();
+    for (const q of ["", "?current=true", "?sort=newest", "?sort=soonest&urgency=critical"]) {
+      const res = await api.request("GET", `/api/requests/pending${q}`);
+      const row = res.body.data[0];
+      assert.equal(row.recipientName, "private-check", q);
+      assert.deepEqual(Object.keys(row).sort(), allowed, q);
+      const raw = JSON.stringify(res.body);
+      for (const secret of [owner.doc.email, owner.doc.name, "Secretariat Rd", "Needs two bags", "someone@test.dev"])
+        assert.ok(!raw.includes(secret), `${q} leaks ${secret}`);
+    }
+    // the login only details page still has everything
+    const id = (await api.request("GET", "/api/requests/pending")).body.data[0]._id;
+    const full = (await owner.get(`/api/requests/${id}`)).body.data;
+    assert.equal(full.requesterEmail, owner.doc.email);
+    assert.equal(full.fullAddress, "Secretariat Rd, Dhaka");
+    assert.ok(full.requestMessage);
+  });
+});
+
 describe("volunteer overview", () => {
   test("needs today, what I handled and the queue", async () => {
     const today = dhakaDate();

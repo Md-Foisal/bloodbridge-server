@@ -88,8 +88,22 @@ const SORTS: Record<PendingSort, Record<string, 1 | -1>> = {
 // pending and the donation time is still ahead
 const openNowFilter = () => ({ status: "pending" as const, ...(stillAheadFilter() as Filter<DonationRequestDoc>) });
 
+// what anyone can see without logging in: enough for the cards, never the requester's
+// name, email, the full address, the message, the donor or the status history
+const PUBLIC_FIELDS = [
+  "_id", "recipientName", "recipientDistrictId", "recipientDistrict", "recipientUpazilaId", "recipientUpazila",
+  "hospitalName", "bloodGroup", "donationDate", "donationTime", "urgency", "status", "createdAt",
+] as const;
+const publicProjection = Object.fromEntries(PUBLIC_FIELDS.map((f) => [f, 1 as const]));
+
 // sorted page of requests, urgencyRank only lives inside the pipeline
-const sortedPage = (filter: Filter<DonationRequestDoc>, sort: Record<string, 1 | -1>, skip: number, limit: number) =>
+const sortedPage = (
+  filter: Filter<DonationRequestDoc>,
+  sort: Record<string, 1 | -1>,
+  skip: number,
+  limit: number,
+  project: Record<string, 0 | 1> = { urgencyRank: 0 },
+) =>
   requestsCol().then((col) =>
     col
       .aggregate<DonationRequestDoc>([
@@ -98,7 +112,7 @@ const sortedPage = (filter: Filter<DonationRequestDoc>, sort: Record<string, 1 |
         { $sort: sort },
         { $skip: skip },
         { $limit: limit },
-        { $project: { urgencyRank: 0 } },
+        { $project: project },
       ])
       .toArray(),
   );
@@ -121,7 +135,7 @@ async function pending(
   const col = await requestsCol();
   // the header strip: open right now, with the group/district filters but not the urgency one
   const [data, total, urgencyRows] = await Promise.all([
-    sortedPage(filter, SORTS[query.sort ?? "urgent"], skipFor(query), query.limit),
+    sortedPage(filter, SORTS[query.sort ?? "urgent"], skipFor(query), query.limit, publicProjection),
     col.countDocuments(filter),
     col.aggregate<{ _id: string; count: number }>([{ $match: { ...openNowFilter(), ...place } }, { $group: { _id: "$urgency", count: { $sum: 1 } } }]).toArray(),
   ]);

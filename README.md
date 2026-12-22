@@ -40,7 +40,7 @@ All routes start with `/api`. Lists come back as `{ data, meta: { page, limit, t
 | --- | --- | --- |
 | GET | `/geo/districts` | public |
 | GET | `/geo/upazilas?districtId=` | public |
-| GET | `/requests/pending?page&limit&bloodGroup&districtId&urgency&current&sort` (sort: urgent, soonest, newest; `meta.counts` has open/critical/urgent) | public |
+| GET | `/requests/pending?page&limit&bloodGroup&districtId&urgency&current&sort` (sort: urgent, soonest, newest; `meta.counts` has open/critical/urgent). Only the card fields: no requester name/email, address or message | public |
 | GET | `/donors/search?bloodGroup&districtId&upazilaId` | public |
 | GET | `/stats/public` | public |
 | GET | `/stats/need` | public (cached 60 s) |
