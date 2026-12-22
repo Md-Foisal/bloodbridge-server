@@ -2,7 +2,7 @@ import { ObjectId, type Filter } from "mongodb";
 import { requestsCol, usersCol } from "../../config/collections.js";
 import type { AuthUser } from "../../middlewares/auth.js";
 import { AppError } from "../../utils/AppError.js";
-import type { RequestStatus } from "../../utils/constants.js";
+import { URGENCIES, type RequestStatus, type Urgency } from "../../utils/constants.js";
 import { dhakaDate } from "../../utils/dates.js";
 import { escapeRegex, paged, skipFor, type PageQuery } from "../../utils/pagination.js";
 import { geoService } from "../geo/geo.service.js";
@@ -22,19 +22,26 @@ function location(districtId: string, upazilaId: string) {
   };
 }
 
+// requests made before urgency existed read as normal
+const shape = <T extends DonationRequestDoc>(doc: T) => ({ ...doc, urgency: doc.urgency ?? "normal" });
+
+// "normal" also matches the old requests that have no urgency saved
+const urgencyMatch = (urgency?: Urgency): Filter<DonationRequestDoc> =>
+  !urgency ? {} : urgency === "normal" ? { urgency: { $nin: ["critical", "urgent"] } } : { urgency };
+
 async function list(filter: Filter<DonationRequestDoc>, query: PageQuery) {
   const col = await requestsCol();
   const [data, total] = await Promise.all([
     col.find(filter).sort(newestFirst).skip(skipFor(query)).limit(query.limit).toArray(),
     col.countDocuments(filter),
   ]);
-  return paged(data, total, query);
+  return paged(data.map(shape), total, query);
 }
 
 async function findOr404(id: ObjectId) {
   const doc = await (await requestsCol()).findOne({ _id: id });
   if (!doc) throw new AppError(404, "Donation request not found", "NOT_FOUND");
-  return doc;
+  return shape(doc);
 }
 
 const isOwner = (user: AuthUser, doc: DonationRequestDoc) => doc.requesterId.equals(user._id);
@@ -63,26 +70,42 @@ async function create(user: AuthUser, input: CreateRequestInput) {
   return { ...doc, _id: insertedId };
 }
 
-const mine = (user: AuthUser, query: PageQuery & { status?: RequestStatus }) =>
-  list({ requesterId: user._id, ...(query.status && { status: query.status }) }, query);
+const mine = (user: AuthUser, query: PageQuery & { status?: RequestStatus; urgency?: Urgency }) =>
+  list({ requesterId: user._id, ...(query.status && { status: query.status }), ...urgencyMatch(query.urgency) }, query);
 
 const recent = async (user: AuthUser) =>
-  (await requestsCol()).find({ requesterId: user._id }).sort(newestFirst).limit(3).toArray();
+  (await (await requestsCol()).find({ requesterId: user._id }).sort(newestFirst).limit(3).toArray()).map(shape);
 
-// public page: only pending ones, soonest donation date first is not what people expect here,
-// they want the newest asks on top
-const pending = (query: PageQuery & { bloodGroup?: string; districtId?: string }) =>
-  list(
-    {
-      status: "pending",
-      ...(query.bloodGroup && { bloodGroup: query.bloodGroup as DonationRequestDoc["bloodGroup"] }),
-      ...(query.districtId && { recipientDistrictId: query.districtId }),
-    },
-    query,
-  );
+// public page: only pending ones. critical first, then urgent, then normal,
+// and inside each the one whose donation time comes first
+async function pending(query: PageQuery & { bloodGroup?: string; districtId?: string; urgency?: Urgency }) {
+  const filter: Filter<DonationRequestDoc> = {
+    status: "pending",
+    ...(query.bloodGroup && { bloodGroup: query.bloodGroup as DonationRequestDoc["bloodGroup"] }),
+    ...(query.districtId && { recipientDistrictId: query.districtId }),
+    ...urgencyMatch(query.urgency),
+  };
+  const col = await requestsCol();
+  const [data, total] = await Promise.all([
+    col
+      .aggregate<DonationRequestDoc>([
+        { $match: filter },
+        { $addFields: { urgencyRank: { $indexOfArray: [[...URGENCIES], { $ifNull: ["$urgency", "normal"] }] } } },
+        { $sort: { urgencyRank: 1, donationDate: 1, donationTime: 1, _id: 1 } },
+        { $skip: skipFor(query) },
+        { $limit: query.limit },
+        { $project: { urgencyRank: 0 } },
+      ])
+      .toArray(),
+    col.countDocuments(filter),
+  ]);
+  return paged(data.map(shape), total, query);
+}
 
-function all(query: PageQuery & { status?: RequestStatus; bloodGroup?: string; districtId?: string; search?: string }) {
-  const filter: Filter<DonationRequestDoc> = {};
+function all(
+  query: PageQuery & { status?: RequestStatus; bloodGroup?: string; districtId?: string; search?: string; urgency?: Urgency },
+) {
+  const filter: Filter<DonationRequestDoc> = { ...urgencyMatch(query.urgency) };
   if (query.status) filter.status = query.status;
   if (query.bloodGroup) filter.bloodGroup = query.bloodGroup as DonationRequestDoc["bloodGroup"];
   if (query.districtId) filter.recipientDistrictId = query.districtId;
@@ -105,7 +128,9 @@ async function update(user: AuthUser, id: ObjectId, input: UpdateRequestInput) {
   if (recipientDistrictId || recipientUpazilaId) {
     Object.assign(set, location(recipientDistrictId ?? doc.recipientDistrictId, recipientUpazilaId ?? ""));
   }
-  return (await requestsCol()).findOneAndUpdate({ _id: id }, { $set: set }, { returnDocument: "after" });
+  const updated = await (await requestsCol()).findOneAndUpdate({ _id: id }, { $set: set }, { returnDocument: "after" });
+  if (!updated) throw new AppError(404, "Donation request not found", "NOT_FOUND");
+  return shape(updated);
 }
 
 async function remove(user: AuthUser, id: ObjectId) {
@@ -158,7 +183,7 @@ async function changeStatus(user: AuthUser, id: ObjectId, status: RequestStatus)
   });
   if (!updated) throw new AppError(409, "This request was just changed by someone else, reload and try again", "CONFLICT");
   if (status === "done" && updated.donor) await recordDonation(updated.donor.id, updated.donationDate);
-  return updated;
+  return shape(updated);
 }
 
 // details page "Donate" button: pending -> inprogress with the logged in user as donor
@@ -180,7 +205,7 @@ async function donate(user: AuthUser, id: ObjectId) {
     { returnDocument: "after" },
   );
   if (!updated) throw new AppError(409, "Someone is already donating for this request", "NOT_PENDING");
-  return updated;
+  return shape(updated);
 }
 
 export const requestService = { create, mine, recent, pending, all, findOr404, update, remove, changeStatus, donate };
