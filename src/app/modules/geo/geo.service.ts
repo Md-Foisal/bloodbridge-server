@@ -20,6 +20,7 @@ const upazilas: Upazila[] = tableRows(upazilasFile)
 type Resolved = { ok: true; district: District; upazila: Upazila } | { ok: false; error: string };
 
 const districtById = new Map(districts.map((d) => [d.id, d]));
+const divisionOf = new Map(tableRows(districtsFile).map((row) => [row.id, row.division_id]));
 const upazilaById = new Map(upazilas.map((u) => [u.id, u]));
 
 export const geoService = {
@@ -27,6 +28,11 @@ export const geoService = {
   upazilas: (districtId?: string) => (districtId ? upazilas.filter((u) => u.district_id === districtId) : upazilas),
   district: (id: string) => districtById.get(id),
   upazila: (id: string) => upazilaById.get(id),
+  // the other districts in the same division
+  neighbours: (districtId: string) => {
+    const division = divisionOf.get(districtId);
+    return division ? [...divisionOf].filter(([id, d]) => d === division && id !== districtId).map(([id]) => id) : [];
+  },
 
   // turns a district + upazila id pair into names, or says what is wrong
   resolve(districtId: string, upazilaId: string): Resolved {

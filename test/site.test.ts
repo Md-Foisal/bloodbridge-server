@@ -29,10 +29,11 @@ describe("public pending list: sort and counts", () => {
 
     const get = (q: string) => api.request("GET", `/api/requests/pending${q}`);
     const plain = await get("");
-    assert.deepEqual(names(plain.body.data), ["passed", "critical-o", "critical-later", "urgent-mid", "normal-soon"], "same as before");
+    // the passed one is gone from the public list
+    assert.deepEqual(names(plain.body.data), ["critical-o", "critical-later", "urgent-mid", "normal-soon"]);
     assert.deepEqual(names((await get("?sort=urgent&current=true")).body.data), ["critical-o", "critical-later", "urgent-mid", "normal-soon"]);
     assert.deepEqual(names((await get("?sort=soonest&current=true")).body.data), ["normal-soon", "critical-o", "urgent-mid", "critical-later"]);
-    assert.deepEqual(names((await get("?sort=newest")).body.data), ["passed", "critical-o", "urgent-mid", "critical-later", "normal-soon"]);
+    assert.deepEqual(names((await get("?sort=newest")).body.data), ["critical-o", "urgent-mid", "critical-later", "normal-soon"]);
     assert.deepEqual(names((await get("?sort=oldest")).body.data), names(plain.body.data), "unknown sort falls back");
 
     // counts are open right now (time still ahead), no matter the page or urgency filter

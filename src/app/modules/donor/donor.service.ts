@@ -2,6 +2,7 @@ import type { Filter } from "mongodb";
 import { usersCol } from "../../config/collections.js";
 import { addDays, DONATION_GAP_DAYS, dhakaDate, nextEligibleDate } from "../../utils/dates.js";
 import type { UserDoc } from "../user/user.interface.js";
+import { completeProfile } from "../user/user.utils.js";
 import type { PublicDonor } from "./donor.interface.js";
 import type { DonorSearch } from "./donor.validation.js";
 
@@ -14,7 +15,8 @@ type Row = Pick<UserDoc, "_id" | "name" | "image" | "bloodGroup" | "district" | 
 
 async function search(query: DonorSearch): Promise<PublicDonor[]> {
   // blocked accounts never show up in the search
-  const filter: Filter<UserDoc> = { status: { $ne: "blocked" } };
+  // a social sign-up shows up once the profile has a blood group and a place
+  const filter: Filter<UserDoc> = { status: { $ne: "blocked" }, ...completeProfile };
   if (query.bloodGroup) filter.bloodGroup = query.bloodGroup;
   if (query.districtId) filter.districtId = query.districtId;
   if (query.upazilaId) filter.upazilaId = query.upazilaId;

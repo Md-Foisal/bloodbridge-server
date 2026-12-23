@@ -32,6 +32,10 @@ The name comes from `SITE_NAME` in `.env` (see `src/app/config`), so it shows up
 - **Donor coverage** for the home map: how many donors of a blood group live in each district (counts only), and a few donor photo links for the hero, never names.
 - **Cover photo**: users can add their own profile cover (an https link) or remove it.
 - **Contact inbox**: messages from the contact form carry a topic (donating, a request, the site, other) and a status. Admins page through them newest first, filter new or handled, mark them handled, and get the number of new ones for the sidebar badge. Older messages without a status count as new.
+- **Match emails** (Resend): a new request emails up to 20 donors who can give to that blood group, are available and 90 days past their last donation, in the same district first and the rest of the division when there are fewer than 5. The email has the hospital, the date and a link, never the requester's contact. When someone presses Donate the requester gets "A donor is on the way". Emails go out after the response, so they never slow a request down, and without `RESEND_API_KEY` they are skipped. Donors can turn them off with `emailNearby` on their profile.
+- **Social sign-ups**: an account made with Google or Facebook starts without a blood group, district and upazila. `profileComplete` on `/users/me` tells the site to ask for them, and until then the account is left out of donor search, the map and match emails, and can't post a request or donate.
+- **Past dates**: a pending request whose date and time have passed drops out of the public list, the map and the stats. The requester still sees it in their own list with `datePassed: true`, so they can move the date.
+- **Donation certificate**: the donor of a done request gets the data for a certificate (certificate number, name, blood group, date, hospital and place). Nobody else can read it.
 - **Privacy**: the public list of open requests only sends the card fields. On a request's details page the donor's name and email are shown only to the requester, the donor, volunteers and admins.
 - Validation with zod on every input, the same error shape everywhere, rate limits on chat, contact and checkout, security headers, CORS only for the site.
 
@@ -43,7 +47,7 @@ All routes start with `/api`. Lists come back as `{ data, meta: { page, limit, t
 | --- | --- | --- |
 | GET | `/geo/districts` | public |
 | GET | `/geo/upazilas?districtId=` | public |
-| GET | `/requests/pending?page&limit&bloodGroup&districtId&urgency&current&sort` (sort: urgent, soonest, newest; `meta.counts` has open/critical/urgent). Only the card fields: no requester name/email, address or message | public |
+| GET | `/requests/pending?page&limit&bloodGroup&districtId&urgency&sort` (sort: urgent, soonest, newest; `meta.counts` has open/critical/urgent). Only requests whose date is still ahead, and only the card fields: no requester name/email, address or message | public |
 | GET | `/donors/search?bloodGroup&districtId&upazilaId` | public |
 | GET | `/stats/public` | public |
 | GET | `/stats/need` | public (cached 60 s) |
@@ -56,7 +60,7 @@ All routes start with `/api`. Lists come back as `{ data, meta: { page, limit, t
 | GET | `/stats/flow` (last 180 days: median minutes to a donor and to done, share done within 24 h, share canceled, each with its count) | public (cached 60 s) |
 | POST | `/contact` (topic: donating, request, site, other) | public |
 | POST | `/chat` | public (streamed text) |
-| GET / PATCH | `/users/me` | logged in |
+| GET / PATCH | `/users/me` (also `profileComplete`, and `emailNearby` to turn match emails on or off) | logged in |
 | GET | `/users/me/donations` | logged in |
 | POST | `/requests` | logged in, active |
 | GET | `/requests/mine?status&urgency&page&limit` (`meta.counts`: all and per status, ignores the status and urgency filters) | logged in |
@@ -64,7 +68,8 @@ All routes start with `/api`. Lists come back as `{ data, meta: { page, limit, t
 | GET | `/requests/:id` | logged in |
 | PATCH / DELETE | `/requests/:id` | requester or admin |
 | PATCH | `/requests/:id/status` | requester (inprogress → done/canceled), volunteer, admin |
-| POST | `/requests/:id/donate` | logged in, active, not the requester |
+| POST | `/requests/:id/donate` | logged in, active, complete profile, not the requester |
+| GET | `/requests/:id/certificate` (certificate data for a done donation) | the donor only |
 | GET | `/notifications?limit` | logged in (blocked too) |
 | PATCH | `/notifications/:id/read`, `/notifications/read-all` | owner (blocked too) |
 | GET | `/fundings?page&limit` | logged in |
@@ -128,6 +133,8 @@ npm run dev               # http://localhost:5000
 - `npm run seed` fills the database with demo users, requests, fundings and notifications
 - `npm run make-admin -- someone@mail.com` makes an existing account admin
 
+For the match emails add `RESEND_API_KEY` and `RESEND_FROM` (for example `BloodBridge <alerts@your-domain>`); without the key they are skipped.
+
 Missing keys don't crash the server: the routes that need them answer with a clear 503 until they are set.
 
 ## Deploy
@@ -141,5 +148,6 @@ Vercel picks up the Express app from `src/index.ts` (`vercel.json` only sets the
 - jose (verifies the Better Auth JWT with the site's JWKS)
 - zod 4 (validation)
 - @google/genai (Gemini chatbot)
+- @vercel/functions (`waitUntil`, so the emails finish after the response on Vercel)
 - dotenv
 - dev: typescript, tsx, mongodb-memory-server-core, @types/*

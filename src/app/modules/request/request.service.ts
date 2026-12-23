@@ -3,7 +3,10 @@ import { requestsCol, usersCol } from "../../config/collections.js";
 import type { AuthUser } from "../../middlewares/auth.js";
 import { AppError } from "../../utils/AppError.js";
 import { REQUEST_STATUSES, URGENCIES, type RequestStatus, type Urgency } from "../../utils/constants.js";
-import { addDays, dhakaDate, dhakaDayStart, readableDateTime, stillAheadFilter } from "../../utils/dates.js";
+import { addDays, dhakaDate, dhakaDayStart, dhakaTime, readableDateTime, stillAheadFilter } from "../../utils/dates.js";
+import { inBackground } from "../../utils/mailer.js";
+import { isProfileComplete } from "../user/user.utils.js";
+import { emailDonorComing, emailNearbyDonors } from "./request.emails.js";
 import { escapeRegex, paged, skipFor, type PageQuery } from "../../utils/pagination.js";
 import { geoService } from "../geo/geo.service.js";
 import { notificationService } from "../notification/notification.service.js";
@@ -24,7 +27,15 @@ function location(districtId: string, upazilaId: string) {
 }
 
 // requests made before urgency existed read as normal
-const shape = <T extends DonationRequestDoc>(doc: T) => ({ ...doc, urgency: doc.urgency ?? "normal" });
+// a pending request whose day and time are gone: off the public list and map,
+// the owner still sees it with this flag so they can move the date
+const isDatePassed = (doc: Pick<DonationRequestDoc, "status" | "donationDate" | "donationTime">) => {
+  if (doc.status !== "pending") return false;
+  const today = dhakaDate();
+  return doc.donationDate < today || (doc.donationDate === today && Boolean(doc.donationTime) && doc.donationTime <= dhakaTime());
+};
+
+const shape = <T extends DonationRequestDoc>(doc: T) => ({ ...doc, urgency: doc.urgency ?? "normal", datePassed: isDatePassed(doc) });
 
 // "normal" also matches the old requests that have no urgency saved
 const urgencyMatch = (urgency?: Urgency): Filter<DonationRequestDoc> =>
@@ -59,8 +70,8 @@ const isOwner = (user: AuthUser, doc: DonationRequestDoc) => doc.requesterId.equ
 async function details(user: AuthUser, id: ObjectId) {
   const doc = await findOr404(id);
   const mayKnowDonor = isOwner(user, doc) || doc.donor?.id === user.id || user.role === "admin" || user.role === "volunteer";
-  if (mayKnowDonor) return doc;
-  const { donor: _hidden, ...rest } = doc;
+  if (mayKnowDonor) return shape(doc);
+  const { donor: _hidden, ...rest } = shape(doc);
   return rest;
 }
 
@@ -70,7 +81,15 @@ function assertOwnerOrAdmin(user: AuthUser, doc: DonationRequestDoc, action: str
   }
 }
 
+// a social sign-up has to add blood group and place before asking or giving
+function assertProfileComplete(user: AuthUser) {
+  if (!isProfileComplete(user.doc)) {
+    throw new AppError(403, "Add your blood group, district and upazila to your profile first", "PROFILE_INCOMPLETE");
+  }
+}
+
 async function create(user: AuthUser, input: CreateRequestInput) {
+  assertProfileComplete(user);
   const { recipientDistrictId, recipientUpazilaId, ...rest } = input;
   const now = new Date();
   const doc: DonationRequestDoc = {
@@ -85,7 +104,9 @@ async function create(user: AuthUser, input: CreateRequestInput) {
     updatedAt: now,
   };
   const { insertedId } = await (await requestsCol()).insertOne(doc);
-  return { ...doc, _id: insertedId };
+  const saved = { ...doc, _id: insertedId };
+  inBackground("nearby donor emails", () => emailNearbyDonors(saved));
+  return saved;
 }
 
 const mine = (user: AuthUser, query: PageQuery & { status?: RequestStatus; urgency?: Urgency }) =>
@@ -142,10 +163,11 @@ async function pending(
     ...(query.bloodGroup && { bloodGroup: query.bloodGroup as DonationRequestDoc["bloodGroup"] }),
     ...(query.districtId && { recipientDistrictId: query.districtId }),
   };
+  // only blood that is still needed: asks whose date has passed stay with their owner
+  // (current=true used to switch this on, now it is always on)
   const filter: Filter<DonationRequestDoc> = {
     status: "pending",
-    // for the map: only blood that is still needed, not asks whose time has passed
-    ...(query.current && { $and: [stillAheadFilter() as Filter<DonationRequestDoc>] }),
+    $and: [stillAheadFilter() as Filter<DonationRequestDoc>],
     ...place,
     ...urgencyMatch(query.urgency),
   };
@@ -158,7 +180,8 @@ async function pending(
   ]);
   const count = (u: string) => urgencyRows.find((r) => r._id === u)?.count ?? 0;
   const counts = { open: urgencyRows.reduce((n, r) => n + r.count, 0), critical: count("critical"), urgent: count("urgent") };
-  return paged(data.map(shape), total, query, { counts });
+  // public cards keep their exact field list (nothing here has a passed date anyway)
+  return paged(data.map((doc) => ({ ...doc, urgency: doc.urgency ?? "normal" })), total, query, { counts });
 }
 
 // volunteer home: what needs someone today, what I have handled, and the next ones in line
@@ -296,6 +319,7 @@ async function changeStatus(user: AuthUser, id: ObjectId, status: RequestStatus)
 
 // details page "Donate" button: pending -> inprogress with the logged in user as donor
 async function donate(user: AuthUser, id: ObjectId) {
+  assertProfileComplete(user);
   const doc = await findOr404(id);
   if (isOwner(user, doc)) {
     throw new AppError(403, "You can't donate to your own request", "OWN_REQUEST");
@@ -322,7 +346,43 @@ async function donate(user: AuthUser, id: ObjectId) {
       link: `/donation-requests/${updated._id}`,
     },
   ]);
+  inBackground("donor coming email", () => emailDonorComing(updated, user.doc));
   return shape(updated);
 }
 
-export const requestService = { details, create, mine, recent, pending, volunteerOverview, all, findOr404, update, remove, changeStatus, donate };
+// what the donor's certificate shows, only for the donor of a finished donation
+async function certificate(user: AuthUser, id: ObjectId) {
+  const doc = await findOr404(id);
+  if (doc.donor?.id !== user.id) throw new AppError(403, "Only the donor can get this certificate", "NOT_DONOR");
+  if (doc.status !== "done") throw new AppError(409, "The certificate is ready once the donation is marked done", "NOT_DONE");
+  const completedAt = doc.statusHistory.filter((h) => h.status === "done").at(-1)?.at ?? doc.updatedAt;
+  const hex = doc._id!.toHexString();
+  return {
+    certificateNo: `BB-${doc.donationDate.replaceAll("-", "")}-${hex.slice(-6).toUpperCase()}`,
+    requestId: hex,
+    donorName: doc.donor.name,
+    bloodGroup: doc.bloodGroup,
+    donationDate: doc.donationDate,
+    hospitalName: doc.hospitalName,
+    district: doc.recipientDistrict,
+    upazila: doc.recipientUpazila,
+    recipientFirstName: doc.recipientName.split(" ")[0],
+    completedAt,
+  };
+}
+
+export const requestService = {
+  details,
+  create,
+  mine,
+  recent,
+  pending,
+  volunteerOverview,
+  all,
+  findOr404,
+  update,
+  remove,
+  changeStatus,
+  donate,
+  certificate,
+};

@@ -7,6 +7,7 @@ import { DONATION_GAP_DAYS, addDays, addMonths, dhakaDate, dhakaDayStart, monday
 import type { BloodGroup } from "../../utils/constants.js";
 import { geoService } from "../geo/geo.service.js";
 import type { ActivityEvent, BandRange, HelpedDistrict, RequestFlow, DistrictCoverage, StatsBand, DashboardStats, GroupNeed, NeedLevel, PublicStats } from "./stats.interface.js";
+import { completeProfile } from "../user/user.utils.js";
 
 type Bucket = { _id: string; count: number };
 
@@ -129,6 +130,7 @@ const readyRowsByGroup = async () =>
       {
         $match: {
           status: { $ne: "blocked" },
+          ...completeProfile,
           available: { $ne: false },
           $or: [{ lastDonatedAt: { $in: [null, ""] } }, { lastDonatedAt: { $lte: addDays(dhakaDate(), -DONATION_GAP_DAYS) } }],
         },
@@ -252,7 +254,7 @@ async function faces(limit: number): Promise<string[]> {
 async function coverage(bloodGroup?: BloodGroup): Promise<DistrictCoverage[]> {
   const rows = await (await usersCol())
     .aggregate<{ _id: string; donors: number }>([
-      { $match: { status: { $ne: "blocked" }, districtId: { $type: "string", $ne: "" }, ...(bloodGroup ? { bloodGroup } : {}) } },
+      { $match: { status: { $ne: "blocked" }, ...completeProfile, ...(bloodGroup ? { bloodGroup } : {}) } },
       { $group: { _id: "$districtId", donors: { $sum: 1 } } },
       { $sort: { donors: -1, _id: 1 } },
     ])

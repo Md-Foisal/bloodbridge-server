@@ -18,6 +18,7 @@ export interface UserDoc {
   upazila?: string;
   lastDonatedAt?: string | null; // yyyy-mm-dd
   available?: boolean; // missing = true
+  emailNearby?: boolean; // emails about nearby requests, missing = true
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -40,6 +41,9 @@ export interface PublicUser {
   nextEligibleAt: string | null;
   eligible: boolean;
   available: boolean;
+  emailNearby: boolean;
+  // social sign-ups start without blood group and place, the client asks for them first
+  profileComplete: boolean;
   createdAt: Date | null;
 }
 

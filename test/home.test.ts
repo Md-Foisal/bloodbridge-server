@@ -237,10 +237,10 @@ describe("right now: donation time still ahead", () => {
 
     const names = async (q: string) =>
       (await api.request("GET", `/api/requests/pending${q}`)).body.data.map((r: { recipientName: string }) => r.recipientName).sort();
-    // the default list stays as it was
-    assert.equal((await names("")).length, 5);
-    assert.equal((await names("?current=false")).length, 5);
-    // 23:59 and 00:00 could only flip in the first/last minute of the day in dhaka
+    // asks whose time has passed are never on the public list now, with or without current
+    // (23:59 and 00:00 could only flip in the first/last minute of the day in dhaka)
+    assert.deepEqual(await names(""), ["today-late", "today-no-time", "tomorrow"]);
+    assert.deepEqual(await names("?current=false"), ["today-late", "today-no-time", "tomorrow"]);
     assert.deepEqual(await names("?current=true"), ["today-late", "today-no-time", "tomorrow"]);
     assert.deepEqual(await names("?current=1&urgency=critical"), ["today-late", "tomorrow"]);
     assert.equal((await api.request("GET", "/api/requests/pending?current=maybe")).status, 400);
@@ -248,6 +248,16 @@ describe("right now: donation time still ahead", () => {
     const need = (await api.request("GET", "/api/stats/need")).body.data.find((g: { bloodGroup: string }) => g.bloodGroup === "A-");
     assert.equal(need.openCount, 3);
     assert.equal(need.criticalCount, 2);
+
+    // the owner still sees all five, the passed ones flagged so they can move the date
+    const mine = (await owner.get("/api/requests/mine?limit=10")).body.data as Array<{ recipientName: string; datePassed: boolean }>;
+    assert.equal(mine.length, 5);
+    assert.deepEqual(mine.filter((r) => r.datePassed).map((r) => r.recipientName).sort(), ["today-early", "yesterday"]);
+    // a closed request is never "passed", and the details page carries the flag too
+    const doneId = await api.addRequest(owner, { status: "done", donationDate: addDays(today, -5) });
+    assert.equal((await owner.get(`/api/requests/${doneId}`)).body.data.datePassed, false);
+    const oldId = (await api.requests.findOne({ recipientName: "yesterday" }))!._id.toHexString();
+    assert.equal((await owner.get(`/api/requests/${oldId}`)).body.data.datePassed, true);
   });
 });
 

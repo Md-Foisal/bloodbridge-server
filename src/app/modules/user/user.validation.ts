@@ -16,6 +16,7 @@ export const updateMeSchema = z
     districtId: geoId.optional(),
     upazilaId: geoId.optional(),
     available: z.boolean({ error: "Available must be true or false" }).optional(),
+    emailNearby: z.boolean({ error: "Email setting must be true or false" }).optional(),
     // null clears it
     lastDonatedAt: z
       .string()

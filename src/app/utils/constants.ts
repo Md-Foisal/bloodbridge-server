@@ -17,3 +17,15 @@ export type Urgency = (typeof URGENCIES)[number];
 // bangladesh is utc+6 all year, no daylight saving
 export const TIME_ZONE = "Asia/Dhaka";
 export const DHAKA_OFFSET_MS = 6 * 60 * 60 * 1000;
+
+// red cell donors that suit each patient group, e.g. a B- patient can take B- or O-
+export const CAN_RECEIVE_FROM: Record<BloodGroup, BloodGroup[]> = {
+  "A+": ["A+", "A-", "O+", "O-"],
+  "A-": ["A-", "O-"],
+  "B+": ["B+", "B-", "O+", "O-"],
+  "B-": ["B-", "O-"],
+  "AB+": [...BLOOD_GROUPS],
+  "AB-": ["AB-", "A-", "B-", "O-"],
+  "O+": ["O+", "O-"],
+  "O-": ["O-"],
+};

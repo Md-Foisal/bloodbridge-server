@@ -41,6 +41,15 @@ export const config = {
       return env("SSLCOMMERZ_IS_LIVE") === "true" ? "https://securepay.sslcommerz.com" : "https://sandbox.sslcommerz.com";
     },
   },
+  // match emails; with no key they are skipped
+  resend: {
+    get apiKey() {
+      return env("RESEND_API_KEY");
+    },
+    get from() {
+      return env("RESEND_FROM") || "BloodBridge <onboarding@resend.dev>";
+    },
+  },
   gemini: {
     get apiKey() {
       return env("GEMINI_API_KEY");
