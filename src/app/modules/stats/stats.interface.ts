@@ -89,3 +89,10 @@ export interface RequestFlow {
   canceled: { share: number | null; count: number }; // 0-1, canceled / (done + canceled)
   updatedAt: Date;
 }
+
+// a district where someone got a donor lately (no personal data)
+export interface HelpedDistrict {
+  districtId: string;
+  count: number; // requests that got a donor or were done in the window
+  lastAt: Date; // the latest of those steps
+}

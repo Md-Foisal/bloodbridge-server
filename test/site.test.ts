@@ -243,3 +243,34 @@ describe("friendly error messages", () => {
     assert.equal(same.body.message, "This request is already in progress");
   });
 });
+
+describe("districts helped lately", () => {
+  test("in progress or done in the last 48 h, by district, nothing personal", async () => {
+    const owner = await api.as("donor");
+    const h = (hoursAgo: number) => new Date(Date.now() - hoursAgo * 36e5);
+    const step = (status: RequestStatus, hoursAgo: number) => ({ status, at: h(hoursAgo), by: owner.id });
+    // Dhaka (47): one got a donor 2 h ago, one was done 10 h ago after a donor 30 h ago
+    await api.addRequest(owner, { recipientDistrictId: "47", status: "inprogress", statusHistory: [step("pending", 20), step("inprogress", 2)] });
+    await api.addRequest(owner, { recipientDistrictId: "47", status: "done", statusHistory: [step("inprogress", 30), step("done", 10)] });
+    // Sylhet (36): done 40 h ago
+    await api.addRequest(owner, { recipientDistrictId: "36", recipientDistrict: "Sylhet", status: "done", statusHistory: [step("done", 40)] });
+    // left out: too old, taken but back to pending, taken then canceled, still pending
+    await api.addRequest(owner, { recipientDistrictId: "1", status: "done", statusHistory: [step("done", 60)] });
+    await api.addRequest(owner, { recipientDistrictId: "2", status: "pending", statusHistory: [step("inprogress", 5), step("pending", 1)] });
+    await api.addRequest(owner, { recipientDistrictId: "3", status: "canceled", statusHistory: [step("inprogress", 5), step("canceled", 1)] });
+    await api.addRequest(owner, { recipientDistrictId: "4" });
+
+    const res = await api.request("GET", "/api/stats/helped");
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("cache-control"), "public, max-age=60, s-maxage=60");
+    const rows = res.body.data as Array<{ districtId: string; count: number; lastAt: string }>;
+    assert.deepEqual(rows.map((r) => [r.districtId, r.count]), [["47", 2], ["36", 1]]);
+    assert.ok(Math.abs(Date.parse(rows[0].lastAt) - h(2).getTime()) < 1000);
+    assert.deepEqual(Object.keys(rows[0]).sort(), ["count", "districtId", "lastAt"]);
+    assert.ok(!JSON.stringify(res.body).includes(owner.doc.email));
+
+    // a shorter window, and a bad value falls back to 48
+    assert.deepEqual((await api.request("GET", "/api/stats/helped?hours=12")).body.data.map((r: { districtId: string; count: number }) => [r.districtId, r.count]), [["47", 2]]);
+    assert.equal((await api.request("GET", "/api/stats/helped?hours=abc")).body.data.length, 2);
+  });
+});

@@ -6,7 +6,7 @@ import { BLOOD_GROUPS, REQUEST_STATUSES, TIME_ZONE } from "../../utils/constants
 import { DONATION_GAP_DAYS, addDays, addMonths, dhakaDate, dhakaDayStart, mondayOf, stillAheadFilter } from "../../utils/dates.js";
 import type { BloodGroup } from "../../utils/constants.js";
 import { geoService } from "../geo/geo.service.js";
-import type { ActivityEvent, BandRange, RequestFlow, DistrictCoverage, StatsBand, DashboardStats, GroupNeed, NeedLevel, PublicStats } from "./stats.interface.js";
+import type { ActivityEvent, BandRange, HelpedDistrict, RequestFlow, DistrictCoverage, StatsBand, DashboardStats, GroupNeed, NeedLevel, PublicStats } from "./stats.interface.js";
 
 type Bucket = { _id: string; count: number };
 
@@ -396,4 +396,22 @@ async function flow(): Promise<RequestFlow> {
   };
 }
 
-export const statsService = { flow, publicStats, dashboardStats, need, activity, faces, coverage, band };
+// districts where a request got a donor (in progress) or was done lately, for the green on the map.
+// only the district id, how many and when: no names, no request ids
+async function helped(hours: number): Promise<HelpedDistrict[]> {
+  const since = new Date(Date.now() - hours * 36e5);
+  return (await requestsCol())
+    .aggregate<HelpedDistrict>([
+      { $match: { status: { $in: ["inprogress", "done"] }, statusHistory: { $elemMatch: { status: { $in: ["inprogress", "done"] }, at: { $gte: since } } } } },
+      { $unwind: "$statusHistory" },
+      { $match: { "statusHistory.status": { $in: ["inprogress", "done"] }, "statusHistory.at": { $gte: since } } },
+      // one request counts once per district, at its latest step
+      { $group: { _id: "$_id", districtId: { $first: "$recipientDistrictId" }, lastAt: { $max: "$statusHistory.at" } } },
+      { $group: { _id: "$districtId", count: { $sum: 1 }, lastAt: { $max: "$lastAt" } } },
+      { $sort: { lastAt: -1 } },
+      { $project: { _id: 0, districtId: "$_id", count: 1, lastAt: 1 } },
+    ])
+    .toArray();
+}
+
+export const statsService = { helped, flow, publicStats, dashboardStats, need, activity, faces, coverage, band };

@@ -13,11 +13,16 @@ const MINUTE_CACHE = "public, max-age=60, s-maxage=60";
 const facesQuery = z.object({ limit: z.coerce.number().int().min(1).max(8).catch(5).default(5) });
 const coverageQuery = z.object({ bloodGroup: bloodGroupQuery });
 const bandQuery = z.object({ range: z.enum(BAND_RANGES).catch("6m").default("6m") });
+const helpedQuery = z.object({ hours: z.coerce.number().int().min(1).max(168).catch(48).default(48) });
 const activityQuery = z.object({ limit: z.coerce.number().int().min(1).max(20).catch(8).default(8) });
 
 export const statsController = {
   async public(_req: Request, res: Response) {
     res.set("Cache-Control", MINUTE_CACHE).json({ data: await statsService.publicStats() });
+  },
+  async helped(req: Request, res: Response) {
+    const { hours } = parse(helpedQuery, req.query);
+    res.set("Cache-Control", MINUTE_CACHE).json({ data: await statsService.helped(hours) });
   },
   async flow(_req: Request, res: Response) {
     res.set("Cache-Control", MINUTE_CACHE).json({ data: await statsService.flow() });

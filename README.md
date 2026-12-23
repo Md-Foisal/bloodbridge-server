@@ -51,6 +51,7 @@ All routes start with `/api`. Lists come back as `{ data, meta: { page, limit, t
 | GET | `/stats/coverage?bloodGroup` | public (cached 60 s) |
 | GET | `/stats/faces?limit` | public (cached 60 s) |
 | GET | `/stats/band?range` (7d, 6m, all) | public (cached 60 s) |
+| GET | `/stats/helped?hours` (district ids where a request got a donor or was done lately, default 48 h) | public (cached 60 s) |
 | GET | `/stats/flow` (last 180 days: median minutes to a donor and to done, share done within 24 h, share canceled, each with its count) | public (cached 60 s) |
 | POST | `/contact` (topic: donating, request, site, other) | public |
 | POST | `/chat` | public (streamed text) |
