@@ -25,11 +25,14 @@ The name comes from `SITE_NAME` in `.env` (see `src/app/config`), so it shows up
 - **Availability and donation history**: donors can switch "available to donate" off (they move to the end of the search), and the profile lists every donation they made with when they accepted it, for the timeline and badges.
 - **Urgency**: every request is critical, urgent or normal. The public list shows critical ones first, then the nearest donation time.
 - **Notifications**: the requester hears when someone offers to donate, requester and donor hear when a request is done or canceled, and users hear when an admin changes their role or blocks them.
-- **Blood needed now**: a need level (critical, high, normal) for each of the 8 groups, worked out from open requests with critical ones counted heavier.
+- **Blood needed now**: for each of the 8 groups, the open requests now and a day ago, how many are critical or urgent, and how many donors are ready to give today (available, and 90 days past their last donation). The site turns this into Short, Tight or Covered.
+- **Stats band**: donors, requests, donations and districts reached, with a 7-day, 6-month or all-time series, this month against last month, requests by status, donors by blood group and open requests by group. Cached for 60 seconds.
+- **Request timings**: from the status history of the last 180 days, the median time to find a donor and from a donor's yes to done, the share done within a day and the share canceled, each with how many requests it is based on. Nothing personal is returned.
 - **Recent activity** for the home page: new requests, finished donations and new donors, shown with blood group and district only, never names or emails.
 - **Donor coverage** for the home map: how many donors of a blood group live in each district (counts only), and a few donor photo links for the hero, never names.
 - **Cover photo**: users can add their own profile cover (an https link) or remove it.
-- **Contact form** messages saved for the admin.
+- **Contact inbox**: messages from the contact form carry a topic (donating, a request, the site, other) and a status. Admins page through them newest first, filter new or handled, mark them handled, and get the number of new ones for the sidebar badge. Older messages without a status count as new.
+- **Privacy**: the public list of open requests only sends the card fields. On a request's details page the donor's name and email are shown only to the requester, the donor, volunteers and admins.
 - Validation with zod on every input, the same error shape everywhere, rate limits on chat, contact and checkout, security headers, CORS only for the site.
 
 ## API
