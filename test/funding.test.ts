@@ -74,7 +74,7 @@ describe("checkout", () => {
     api.mockOutside(() => json({ status: "FAILED", failedreason: "Store Credential Error Or Store is De-active" }));
     const { res } = await checkout(100);
     assert.equal(res.status, 502);
-    assert.equal(res.body.message, "The payment could not be started. Please try again.");
+    assert.equal(res.body.message, "Couldn't start the payment. Please try again");
     assert.doesNotMatch(res.body.message, /Store Credential/);
     assert.equal(await api.db.collection("fundings").countDocuments({ status: "failed" }), 1);
   });

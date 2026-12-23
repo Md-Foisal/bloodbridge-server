@@ -14,7 +14,7 @@ export const chatController = {
     } catch (err) {
       if (err instanceof AppError) throw err;
       console.error("chat:", err instanceof Error ? err.message : err);
-      throw new AppError(502, "The assistant could not answer right now, please try again", "CHAT_FAILED");
+      throw new AppError(502, "The assistant couldn't answer right now, please try again", "CHAT_FAILED");
     }
 
     res.status(200).set({

@@ -53,7 +53,7 @@ export async function initSession(input: InitSessionInput): Promise<string> {
   if (!body || body.status !== "SUCCESS" || !body.GatewayPageURL) {
     // the gateway's own reason is for us, not for the person paying
     if (body?.failedreason) console.error("sslcommerz refused the session:", body.failedreason);
-    throw new AppError(502, "The payment could not be started. Please try again.", "PAYMENT_INIT_FAILED");
+    throw new AppError(502, "Couldn't start the payment. Please try again", "PAYMENT_INIT_FAILED");
   }
   return body.GatewayPageURL;
 }
