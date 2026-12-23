@@ -25,7 +25,7 @@ export const requestController = {
     res.json(await requestService.all(parse(allQuerySchema, req.query)));
   },
   async details(req: Request, res: Response) {
-    res.json({ data: await requestService.findOr404(idOf(req)) });
+    res.json({ data: await requestService.details(currentUser(req), idOf(req)) });
   },
   async update(req: Request, res: Response) {
     const data = await requestService.update(currentUser(req), idOf(req), req.body);

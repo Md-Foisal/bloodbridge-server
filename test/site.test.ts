@@ -76,6 +76,30 @@ describe("public pending list keeps people's details private", () => {
   });
 });
 
+describe("details page: who sees the donor", () => {
+  test("requester, the donor, volunteers and admins see donor name and email, other members don't", async () => {
+    const owner = await api.as("donor");
+    const helper = await api.as("donor");
+    const stranger = await api.as("donor");
+    const id = await api.addRequest(owner, {
+      status: "inprogress",
+      donor: { id: helper.id, name: helper.doc.name, email: helper.doc.email },
+    });
+    for (const who of [owner, helper, await api.as("volunteer"), await api.as("admin")]) {
+      const data = (await who.get(`/api/requests/${id}`)).body.data;
+      assert.deepEqual(data.donor, { id: helper.id, name: helper.doc.name, email: helper.doc.email }, who.doc.role);
+    }
+    const res = await stranger.get(`/api/requests/${id}`);
+    assert.equal(res.status, 200);
+    assert.equal(res.body.data.donor, undefined);
+    assert.ok(!JSON.stringify(res.body).includes(helper.doc.email));
+    // the creation info, requester included, stays for every member
+    assert.equal(res.body.data.requesterEmail, owner.doc.email);
+    assert.equal(res.body.data.requesterName, owner.doc.name);
+    assert.ok(res.body.data.fullAddress && res.body.data.requestMessage);
+  });
+});
+
 describe("volunteer overview", () => {
   test("needs today, what I handled and the queue", async () => {
     const today = dhakaDate();

@@ -47,6 +47,16 @@ async function findOr404(id: ObjectId) {
 
 const isOwner = (user: AuthUser, doc: DonationRequestDoc) => doc.requesterId.equals(user._id);
 
+// details page: everyone logged in sees what was filled in when it was created, but the donor's
+// name and email only go to the requester, that donor, volunteers and admins
+async function details(user: AuthUser, id: ObjectId) {
+  const doc = await findOr404(id);
+  const mayKnowDonor = isOwner(user, doc) || doc.donor?.id === user.id || user.role === "admin" || user.role === "volunteer";
+  if (mayKnowDonor) return doc;
+  const { donor: _hidden, ...rest } = doc;
+  return rest;
+}
+
 function assertOwnerOrAdmin(user: AuthUser, doc: DonationRequestDoc, action: string) {
   if (user.role !== "admin" && !isOwner(user, doc)) {
     throw new AppError(403, `Only the requester or an admin can ${action} this request`, "NOT_OWNER");
@@ -308,4 +318,4 @@ async function donate(user: AuthUser, id: ObjectId) {
   return shape(updated);
 }
 
-export const requestService = { create, mine, recent, pending, volunteerOverview, all, findOr404, update, remove, changeStatus, donate };
+export const requestService = { details, create, mine, recent, pending, volunteerOverview, all, findOr404, update, remove, changeStatus, donate };
