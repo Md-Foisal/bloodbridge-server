@@ -13,7 +13,7 @@ const MINUTE_CACHE = "public, max-age=60, s-maxage=60";
 const facesQuery = z.object({ limit: z.coerce.number().int().min(1).max(8).catch(5).default(5) });
 const coverageQuery = z.object({ bloodGroup: bloodGroupQuery });
 const bandQuery = z.object({ range: z.enum(BAND_RANGES).catch("6m").default("6m") });
-const helpedQuery = z.object({ hours: z.coerce.number().int().min(1).max(168).catch(48).default(48) });
+const helpedQuery = z.object({ hours: z.coerce.number().int().catch(48).default(48).transform((h) => Math.min(168, Math.max(1, h))) });
 const activityQuery = z.object({ limit: z.coerce.number().int().min(1).max(20).catch(8).default(8) });
 
 export const statsController = {
@@ -23,6 +23,12 @@ export const statsController = {
   async helped(req: Request, res: Response) {
     const { hours } = parse(helpedQuery, req.query);
     res.set("Cache-Control", MINUTE_CACHE).json({ data: await statsService.helped(hours) });
+  },
+  // the hero map's green: just the district ids from the same rule as /helped
+  async matched(req: Request, res: Response) {
+    const { hours } = parse(helpedQuery, req.query);
+    const rows = await statsService.helped(hours);
+    res.set("Cache-Control", MINUTE_CACHE).json({ data: { districtIds: rows.map((r) => r.districtId), hours, updatedAt: new Date() } });
   },
   async flow(_req: Request, res: Response) {
     res.set("Cache-Control", MINUTE_CACHE).json({ data: await statsService.flow() });

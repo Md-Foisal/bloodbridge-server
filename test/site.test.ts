@@ -272,5 +272,16 @@ describe("districts helped lately", () => {
     // a shorter window, and a bad value falls back to 48
     assert.deepEqual((await api.request("GET", "/api/stats/helped?hours=12")).body.data.map((r: { districtId: string; count: number }) => [r.districtId, r.count]), [["47", 2]]);
     assert.equal((await api.request("GET", "/api/stats/helped?hours=abc")).body.data.length, 2);
+
+    // the map's short form: ids only
+    const m = await api.request("GET", "/api/stats/matched");
+    assert.equal(m.status, 200);
+    assert.equal(m.headers.get("cache-control"), "public, max-age=60, s-maxage=60");
+    assert.deepEqual(Object.keys(m.body.data).sort(), ["districtIds", "hours", "updatedAt"]);
+    assert.deepEqual([m.body.data.districtIds, m.body.data.hours], [["47", "36"], 48]);
+    assert.deepEqual((await api.request("GET", "/api/stats/matched?hours=12")).body.data.districtIds, ["47"]);
+    // clamped to 1-168
+    assert.equal((await api.request("GET", "/api/stats/matched?hours=500")).body.data.hours, 168);
+    assert.equal((await api.request("GET", "/api/stats/matched?hours=0")).body.data.hours, 1);
   });
 });
