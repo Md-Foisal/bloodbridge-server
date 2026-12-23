@@ -41,13 +41,13 @@ export const config = {
       return env("SSLCOMMERZ_IS_LIVE") === "true" ? "https://securepay.sslcommerz.com" : "https://sandbox.sslcommerz.com";
     },
   },
-  // match emails; with no key they are skipped
-  resend: {
-    get apiKey() {
-      return env("RESEND_API_KEY");
+  // match emails through gmail smtp; without both they are skipped
+  smtp: {
+    get user() {
+      return env("SMTP_USER");
     },
-    get from() {
-      return env("RESEND_FROM") || "BloodBridge <onboarding@resend.dev>";
+    get pass() {
+      return env("SMTP_PASS");
     },
   },
   gemini: {

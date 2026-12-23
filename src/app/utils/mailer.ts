@@ -1,4 +1,5 @@
 import { waitUntil } from "@vercel/functions";
+import nodemailer from "nodemailer";
 import { config } from "../config/index.js";
 
 export interface Email {
@@ -8,20 +9,34 @@ export interface Email {
   html: string;
 }
 
-// sends through resend in one call. no key = nothing is sent (local dev, tests, before setup)
+// gmail smtp over ssl, one connection for the whole batch. tests swap send() for a fake
+export const mailTransport = {
+  async send(emails: Array<Email & { from: string }>) {
+    const transporter = nodemailer.createTransport({
+      host: "smtp.gmail.com",
+      port: 465,
+      secure: true,
+      pool: true,
+      auth: { user: config.smtp.user, pass: config.smtp.pass },
+      connectionTimeout: 10000,
+    });
+    try {
+      for (const email of emails) await transporter.sendMail(email);
+    } finally {
+      transporter.close();
+    }
+  },
+};
+
+// sends the batch from the site's gmail. no SMTP_USER/SMTP_PASS = nothing is sent (local dev, tests, before setup)
 export async function sendEmails(emails: Email[]): Promise<number> {
   if (!emails.length) return 0;
-  if (!config.resend.apiKey) {
-    console.log(`email skipped (no RESEND_API_KEY): ${emails.length} message(s)`);
+  if (!config.smtp.user || !config.smtp.pass) {
+    console.log(`email skipped (no SMTP_USER/SMTP_PASS): ${emails.length} message(s)`);
     return 0;
   }
-  const res = await fetch("https://api.resend.com/emails/batch", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${config.resend.apiKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify(emails.map((e) => ({ from: config.resend.from, ...e }))),
-    signal: AbortSignal.timeout(10000),
-  });
-  if (!res.ok) throw new Error(`resend answered ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  const from = `"${config.siteName}" <${config.smtp.user}>`;
+  await mailTransport.send(emails.map((e) => ({ from, ...e })));
   return emails.length;
 }
 

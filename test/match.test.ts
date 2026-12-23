@@ -1,16 +1,20 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, test } from "node:test";
 import { addDays, dhakaDate } from "../src/app/utils/dates.js";
+import { mailTransport } from "../src/app/utils/mailer.js";
 import { newRequest, startApi, type Api } from "./setup.js";
 
 let api: Api;
+const realSend = mailTransport.send;
 before(async () => {
   api = await startApi();
 });
 after(() => api.stop());
 beforeEach(async () => {
   api.mockOutside(null);
-  delete process.env.RESEND_API_KEY;
+  delete process.env.SMTP_USER;
+  delete process.env.SMTP_PASS;
+  mailTransport.send = realSend;
   await api.users.deleteMany({});
   await api.requests.deleteMany({});
 });
@@ -20,15 +24,14 @@ async function settle(check: () => boolean) {
   for (let i = 0; i < 50 && !check(); i++) await new Promise((r) => setTimeout(r, 20));
 }
 
-// a fake resend that keeps every batch it gets
-function fakeResend() {
-  process.env.RESEND_API_KEY = "re_test";
+// a fake gmail that keeps every batch it gets
+function fakeGmail() {
+  process.env.SMTP_USER = "site@gmail.test";
+  process.env.SMTP_PASS = "test-only";
   const batches: Array<Array<{ from: string; to: string; subject: string; text: string; html: string }>> = [];
-  api.mockOutside(async (url, init) => {
-    assert.equal(url.toString(), "https://api.resend.com/emails/batch");
-    batches.push(JSON.parse(String(init?.body)));
-    return new Response(JSON.stringify({ data: [] }), { status: 200 });
-  });
+  mailTransport.send = async (emails) => {
+    batches.push(emails);
+  };
   return batches;
 }
 
@@ -71,13 +74,18 @@ describe("social sign-ups and profileComplete", () => {
 });
 
 describe("match emails", () => {
-  test("no RESEND_API_KEY: the request is created and nothing is sent", async () => {
+  test("no SMTP_USER/SMTP_PASS: the request is created and nothing is sent", async () => {
     const owner = await api.as("donor");
     await api.as("donor", { bloodGroup: "A-" });
+    let calls = 0;
+    mailTransport.send = async () => {
+      calls += 1;
+    };
+    process.env.SMTP_USER = "site@gmail.test"; // the password is missing, so still skipped
     const res = await owner.post("/api/requests", newRequest());
     assert.equal(res.status, 201);
     await new Promise((r) => setTimeout(r, 100));
-    assert.equal(api.outsideCalls.length, 0);
+    assert.equal(calls, 0);
   });
 
   test("a new request emails suitable donors in the district, then the division, never the requester's contact", async () => {
@@ -97,7 +105,7 @@ describe("match emails", () => {
     await api.as("donor", { email: "gazi@t.dev", bloodGroup: "O-", districtId: "41", district: "Gazipur", upazilaId: "317", upazila: "Kaliganj" });
     await api.as("donor", { email: "cumilla@t.dev", bloodGroup: "O-", districtId: "1", district: "Cumilla", upazilaId: "1", upazila: "Debidwar" });
 
-    const batches = fakeResend();
+    const batches = fakeGmail();
     const res = await owner.post("/api/requests", newRequest({ bloodGroup: "B-", urgency: "critical" }));
     assert.equal(res.status, 201);
     await settle(() => batches.length > 0);
@@ -113,7 +121,7 @@ describe("match emails", () => {
     assert.match(first.text, /dashboard\/profile/);
     for (const e of sent) {
       assert.doesNotMatch(e.text + e.html, /rina@private\.dev|Rina Requester|Zahir Raihan/);
-      assert.match(e.from, /BloodBridge/);
+      assert.equal(e.from, '"BloodBridge" <site@gmail.test>');
     }
   });
 
@@ -121,7 +129,7 @@ describe("match emails", () => {
     const owner = await api.as("donor");
     for (let i = 0; i < 24; i++) await api.as("donor", { email: `d${i}@t.dev`, bloodGroup: "O-" });
     await api.as("donor", { email: "gazi@t.dev", bloodGroup: "O-", districtId: "41", district: "Gazipur", upazilaId: "317", upazila: "Kaliganj" });
-    const batches = fakeResend();
+    const batches = fakeGmail();
     await owner.post("/api/requests", newRequest({ bloodGroup: "AB+" }));
     await settle(() => batches.length > 0);
     assert.equal(batches[0].length, 20);
@@ -132,7 +140,7 @@ describe("match emails", () => {
     const owner = await api.as("donor", { email: "owner@t.dev" });
     const donor = await api.as("donor", { name: "Dana Donor", bloodGroup: "O-" });
     const id = await api.addRequest(owner, { recipientName: "Karim Uddin" });
-    const batches = fakeResend();
+    const batches = fakeGmail();
     assert.equal((await donor.post(`/api/requests/${id}/donate`)).status, 200);
     await settle(() => batches.length > 0);
     assert.equal(batches[0].length, 1);
@@ -144,12 +152,16 @@ describe("match emails", () => {
   test("a broken mail service never breaks the request", async () => {
     const owner = await api.as("donor");
     await api.as("donor", { bloodGroup: "A-" });
-    process.env.RESEND_API_KEY = "re_test";
-    api.mockOutside(async () => new Response("down", { status: 500 }));
+    fakeGmail();
+    let tried = false;
+    mailTransport.send = async () => {
+      tried = true;
+      throw new Error("smtp down");
+    };
     const res = await owner.post("/api/requests", newRequest());
     assert.equal(res.status, 201);
-    await settle(() => api.outsideCalls.length > 0);
-    assert.equal(api.outsideCalls.length, 1);
+    await settle(() => tried);
+    assert.ok(tried);
   });
 });
 
