@@ -6,7 +6,7 @@ import { BLOOD_GROUPS, REQUEST_STATUSES, TIME_ZONE } from "../../utils/constants
 import { DONATION_GAP_DAYS, addDays, addMonths, dhakaDate, dhakaDayStart, mondayOf, stillAheadFilter } from "../../utils/dates.js";
 import type { BloodGroup } from "../../utils/constants.js";
 import { geoService } from "../geo/geo.service.js";
-import type { ActivityEvent, BandRange, DistrictCoverage, StatsBand, DashboardStats, GroupNeed, NeedLevel, PublicStats } from "./stats.interface.js";
+import type { ActivityEvent, BandRange, RequestFlow, DistrictCoverage, StatsBand, DashboardStats, GroupNeed, NeedLevel, PublicStats } from "./stats.interface.js";
 
 type Bucket = { _id: string; count: number };
 
@@ -342,4 +342,58 @@ async function band(range: BandRange = "6m"): Promise<StatsBand> {
   };
 }
 
-export const statsService = { publicStats, dashboardStats, need, activity, faces, coverage, band };
+// ---- how requests move: pending -> inprogress -> done (or canceled), from real timestamps ----
+
+const HOUR_MS = 36e5;
+const FLOW_MIN = 3; // fewer than this and the number is hidden (null)
+
+const median = (values: number[]) => {
+  if (values.length < FLOW_MIN) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  const value = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  return Math.round((value / HOUR_MS) * 10) / 10;
+};
+const share = (part: number, whole: number) => (whole < FLOW_MIN ? null : Math.round((part / whole) * 100) / 100);
+
+async function flow(): Promise<RequestFlow> {
+  const docs = await (await requestsCol())
+    .find({ status: { $ne: "pending" } }, { projection: { status: 1, statusHistory: 1, createdAt: 1, updatedAt: 1 } })
+    .toArray();
+
+  const toDonor: number[] = [];
+  const toDone: number[] = [];
+  let done = 0;
+  let doneIn24h = 0;
+  let canceled = 0;
+  for (const r of docs) {
+    const history = (r.statusHistory ?? []).map((h) => ({ status: h.status, at: new Date(h.at).getTime() }));
+    const created = new Date(r.createdAt).getTime();
+    // the first time a donor stepped in, and the pending moment just before it
+    const takenIndex = history.findIndex((h) => h.status === "inprogress");
+    const taken = takenIndex >= 0 ? history[takenIndex].at : r.status === "inprogress" ? new Date(r.updatedAt).getTime() : null;
+    const pendingBefore = history.slice(0, Math.max(takenIndex, 0)).filter((h) => h.status === "pending").at(-1)?.at ?? created;
+    if (taken !== null && taken >= pendingBefore) toDonor.push(taken - pendingBefore);
+
+    if (r.status === "done") {
+      done += 1;
+      const finished = history.filter((h) => h.status === "done").at(-1)?.at ?? new Date(r.updatedAt).getTime();
+      // the last time it went into progress before it was finished
+      const lastTaken = history.filter((h) => h.status === "inprogress" && h.at <= finished).at(-1)?.at ?? taken;
+      if (lastTaken !== null && finished >= lastTaken) toDone.push(finished - lastTaken);
+      if (finished - created <= 24 * HOUR_MS) doneIn24h += 1;
+    }
+    if (r.status === "canceled") canceled += 1;
+  }
+  const closed = done + canceled;
+  return {
+    toDonorHours: median(toDonor),
+    toDoneHours: median(toDone),
+    doneWithin24h: share(doneIn24h, done),
+    canceledShare: share(canceled, closed),
+    counts: { toDonor: toDonor.length, toDone: toDone.length, done, canceled },
+    updatedAt: new Date(),
+  };
+}
+
+export const statsService = { flow, publicStats, dashboardStats, need, activity, faces, coverage, band };

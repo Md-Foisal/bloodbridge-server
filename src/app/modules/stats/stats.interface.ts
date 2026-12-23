@@ -79,3 +79,13 @@ export interface StatsBand {
   districts: { covered: string[]; total: number };
   updatedAt: Date;
 }
+
+// "how a request moves" numbers. null when there are fewer than 3 cases to go by
+export interface RequestFlow {
+  toDonorHours: number | null; // median hours from pending to a donor stepping in
+  toDoneHours: number | null; // median hours from in progress to done
+  doneWithin24h: number | null; // share (0-1) of done requests finished within 24 h of being posted
+  canceledShare: number | null; // share (0-1) of closed requests (done + canceled) that were canceled
+  counts: { toDonor: number; toDone: number; done: number; canceled: number };
+  updatedAt: Date;
+}

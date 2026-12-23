@@ -143,3 +143,52 @@ describe("admin dashboard", () => {
     assert.equal(d.daily.find((x: { date: string }) => x.date === d.peakDay.date).count, 3);
   });
 });
+
+describe("how a request moves", () => {
+  test("medians and shares from the status history, updatedAt when history is missing", async () => {
+    const owner = await api.as("donor");
+    const base = Date.now() - 30 * 86_400_000;
+    const t = (hours: number) => new Date(base + hours * 36e5);
+    const step = (status: RequestStatus, hours: number) => ({ status, at: t(hours), by: owner.id });
+
+    // empty: everything hidden
+    let f = (await api.request("GET", "/api/stats/flow")).body.data;
+    assert.deepEqual([f.toDonorHours, f.toDoneHours, f.doneWithin24h, f.canceledShare], [null, null, null, null]);
+
+    // done: donor after 2, 4, 10 h; done 3, 5, 40 h after that
+    for (const [toDonor, toDone] of [[2, 3], [4, 5], [10, 40]])
+      await api.addRequest(owner, {
+        status: "done",
+        createdAt: t(0),
+        statusHistory: [step("pending", 0), step("inprogress", toDonor), step("done", toDonor + toDone)],
+      });
+    // taken, dropped back to pending at 20 h, taken again at 26 h (6 h wait), done at 30 h
+    await api.addRequest(owner, {
+      status: "done",
+      createdAt: t(0),
+      statusHistory: [step("pending", 0), step("inprogress", 1), step("pending", 20), step("inprogress", 26), step("done", 30)],
+    });
+    // old one without history: done time is updatedAt, posted to done = 12 h
+    await api.addRequest(owner, { status: "done", createdAt: t(0), updatedAt: t(12), statusHistory: [] });
+    // two canceled, one in progress (donor after 8 h), pending ones never count
+    await api.addRequest(owner, { status: "canceled", createdAt: t(0), statusHistory: [step("pending", 0), step("canceled", 5)] });
+    await api.addRequest(owner, { status: "canceled", createdAt: t(0), statusHistory: [step("pending", 0), step("inprogress", 3), step("canceled", 9)] });
+    await api.addRequest(owner, { status: "inprogress", createdAt: t(0), statusHistory: [step("pending", 0), step("inprogress", 8)] });
+    await api.addRequest(owner, { createdAt: t(0) });
+
+    const res = await api.request("GET", "/api/stats/flow");
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("cache-control"), "public, max-age=60, s-maxage=60");
+    f = res.body.data;
+    // waits for a donor: 2, 4, 10, 1 (first time taken), 3, 8 -> median 3.5
+    assert.equal(f.toDonorHours, 3.5);
+    // in progress to done: 3, 5, 40, 4 (from the second take) -> median 4.5
+    assert.equal(f.toDoneHours, 4.5);
+    // posted to done: 5, 9, 50, 30, 12 h -> 3 of 5 within 24 h
+    assert.equal(f.doneWithin24h, 0.6);
+    assert.equal(f.canceledShare, Math.round((2 / 7) * 100) / 100);
+    assert.deepEqual(f.counts, { toDonor: 6, toDone: 4, done: 5, canceled: 2 });
+    const raw = JSON.stringify(res.body);
+    assert.ok(!raw.includes(owner.doc.email) && !raw.includes(owner.doc.name), "no names or emails");
+  });
+});

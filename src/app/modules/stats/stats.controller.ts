@@ -19,6 +19,9 @@ export const statsController = {
   async public(_req: Request, res: Response) {
     res.set("Cache-Control", MINUTE_CACHE).json({ data: await statsService.publicStats() });
   },
+  async flow(_req: Request, res: Response) {
+    res.set("Cache-Control", MINUTE_CACHE).json({ data: await statsService.flow() });
+  },
   async need(_req: Request, res: Response) {
     res.set("Cache-Control", MINUTE_CACHE).json({ data: await statsService.need() });
   },

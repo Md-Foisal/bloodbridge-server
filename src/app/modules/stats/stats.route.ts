@@ -10,6 +10,7 @@ router.get("/activity", statsController.activity);
 router.get("/faces", statsController.faces);
 router.get("/coverage", statsController.coverage);
 router.get("/band", statsController.band);
+router.get("/flow", statsController.flow);
 router.get("/dashboard", auth("admin", "volunteer"), statsController.dashboard);
 router.get("/volunteer", auth("volunteer", "admin"), statsController.volunteer);
 

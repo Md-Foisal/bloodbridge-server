@@ -48,6 +48,7 @@ All routes start with `/api`. Lists come back as `{ data, meta: { page, limit, t
 | GET | `/stats/coverage?bloodGroup` | public (cached 60 s) |
 | GET | `/stats/faces?limit` | public (cached 60 s) |
 | GET | `/stats/band?range` (7d, 6m, all) | public (cached 60 s) |
+| GET | `/stats/flow` (median hours to a donor and to done, share done within 24 h, share canceled) | public (cached 60 s) |
 | POST | `/contact` | public |
 | POST | `/chat` | public (streamed text) |
 | GET / PATCH | `/users/me` | logged in |
