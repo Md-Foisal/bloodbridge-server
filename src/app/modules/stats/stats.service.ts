@@ -344,21 +344,24 @@ async function band(range: BandRange = "6m"): Promise<StatsBand> {
 
 // ---- how requests move: pending -> inprogress -> done (or canceled), from real timestamps ----
 
-const HOUR_MS = 36e5;
-const FLOW_MIN = 3; // fewer than this and the number is hidden (null)
+const MINUTE_MS = 60_000;
+const FLOW_DAYS = 180;
 
-const median = (values: number[]) => {
-  if (values.length < FLOW_MIN) return null;
+// null only when there is nothing to go by, the client hides small counts itself
+const medianMinutes = (values: number[]) => {
+  if (!values.length) return null;
   const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
-  const value = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-  return Math.round((value / HOUR_MS) * 10) / 10;
+  return Math.round((sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2) / MINUTE_MS);
 };
-const share = (part: number, whole: number) => (whole < FLOW_MIN ? null : Math.round((part / whole) * 100) / 100);
+const share = (part: number, whole: number) => (whole ? Math.round((part / whole) * 100) / 100 : null);
 
 async function flow(): Promise<RequestFlow> {
   const docs = await (await requestsCol())
-    .find({ status: { $ne: "pending" } }, { projection: { status: 1, statusHistory: 1, createdAt: 1, updatedAt: 1 } })
+    .find(
+      { status: { $ne: "pending" }, createdAt: { $gte: new Date(Date.now() - FLOW_DAYS * 864e5) } },
+      { projection: { status: 1, statusHistory: 1, createdAt: 1, updatedAt: 1 } },
+    )
     .toArray();
 
   const toDonor: number[] = [];
@@ -369,29 +372,26 @@ async function flow(): Promise<RequestFlow> {
   for (const r of docs) {
     const history = (r.statusHistory ?? []).map((h) => ({ status: h.status, at: new Date(h.at).getTime() }));
     const created = new Date(r.createdAt).getTime();
-    // the first time a donor stepped in, and the pending moment just before it
-    const takenIndex = history.findIndex((h) => h.status === "inprogress");
-    const taken = takenIndex >= 0 ? history[takenIndex].at : r.status === "inprogress" ? new Date(r.updatedAt).getTime() : null;
-    const pendingBefore = history.slice(0, Math.max(takenIndex, 0)).filter((h) => h.status === "pending").at(-1)?.at ?? created;
-    if (taken !== null && taken >= pendingBefore) toDonor.push(taken - pendingBefore);
+    const updated = new Date(r.updatedAt).getTime();
+    // the first time a donor stepped in (no history: an in progress one changed last at updatedAt)
+    const taken = history.find((h) => h.status === "inprogress")?.at ?? (r.status === "inprogress" ? updated : null);
+    if (taken !== null && taken >= created) toDonor.push(taken - created);
 
     if (r.status === "done") {
       done += 1;
-      const finished = history.filter((h) => h.status === "done").at(-1)?.at ?? new Date(r.updatedAt).getTime();
-      // the last time it went into progress before it was finished
-      const lastTaken = history.filter((h) => h.status === "inprogress" && h.at <= finished).at(-1)?.at ?? taken;
-      if (lastTaken !== null && finished >= lastTaken) toDone.push(finished - lastTaken);
-      if (finished - created <= 24 * HOUR_MS) doneIn24h += 1;
+      const finished = history.filter((h) => h.status === "done").at(-1)?.at ?? updated;
+      // the in progress step just before it was finished
+      const before = history.filter((h) => h.status === "inprogress" && h.at <= finished).at(-1)?.at ?? null;
+      if (before !== null) toDone.push(finished - before);
+      if (finished - created <= 24 * 60 * MINUTE_MS) doneIn24h += 1;
     }
     if (r.status === "canceled") canceled += 1;
   }
-  const closed = done + canceled;
   return {
-    toDonorHours: median(toDonor),
-    toDoneHours: median(toDone),
-    doneWithin24h: share(doneIn24h, done),
-    canceledShare: share(canceled, closed),
-    counts: { toDonor: toDonor.length, toDone: toDone.length, done, canceled },
+    toDonor: { medianMinutes: medianMinutes(toDonor), count: toDonor.length },
+    toDone: { medianMinutes: medianMinutes(toDone), count: toDone.length },
+    doneIn24h: { share: share(doneIn24h, done), count: done },
+    canceled: { share: share(canceled, done + canceled), count: done + canceled },
     updatedAt: new Date(),
   };
 }

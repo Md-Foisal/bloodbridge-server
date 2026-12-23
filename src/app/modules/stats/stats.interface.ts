@@ -80,12 +80,12 @@ export interface StatsBand {
   updatedAt: Date;
 }
 
-// "how a request moves" numbers. null when there are fewer than 3 cases to go by
+// "how a request moves" numbers from the last 180 days. count = how many requests a figure
+// is based on, the figure is null only when count is 0
 export interface RequestFlow {
-  toDonorHours: number | null; // median hours from pending to a donor stepping in
-  toDoneHours: number | null; // median hours from in progress to done
-  doneWithin24h: number | null; // share (0-1) of done requests finished within 24 h of being posted
-  canceledShare: number | null; // share (0-1) of closed requests (done + canceled) that were canceled
-  counts: { toDonor: number; toDone: number; done: number; canceled: number };
+  toDonor: { medianMinutes: number | null; count: number }; // posted -> first donor stepping in
+  toDone: { medianMinutes: number | null; count: number }; // in progress -> done
+  doneIn24h: { share: number | null; count: number }; // 0-1 of done requests, posted -> done within 24 h
+  canceled: { share: number | null; count: number }; // 0-1, canceled / (done + canceled)
   updatedAt: Date;
 }
