@@ -14,7 +14,7 @@ import { closeDb, getDb } from "../src/app/config/db.js";
 import { config } from "../src/app/config/index.js";
 import { geoService } from "../src/app/modules/geo/geo.service.js";
 import type { DonationRequestDoc, StatusChange } from "../src/app/modules/request/request.interface.js";
-import type { Role, RequestStatus, Urgency } from "../src/app/utils/constants.js";
+import type { BloodGroup, Role, RequestStatus, Urgency } from "../src/app/utils/constants.js";
 import { addDays, dhakaDate, dhakaDayStart, readableDateTime } from "../src/app/utils/dates.js";
 import { hashPassword } from "./password.js";
 import {
@@ -175,9 +175,8 @@ async function createUsers(db: Db) {
   return users;
 }
 
-// districts for the open requests: one from each division in turn (small districts too),
-// with the big cities showing up a bit more often
-function openRequestDistricts() {
+// all 64 districts once, one from each division in turn, so any first few are spread over the country
+function districtsByDivision() {
   const rows = (districtsFile as unknown as Array<{ type: string; data?: Array<{ name: string; division_id: string }> }>).find(
     (part) => part.type === "table",
   )!.data!;
@@ -186,13 +185,6 @@ function openRequestDistricts() {
   const queues = [...byDivision.values()].map((names) => [...names].sort(() => rnd() - 0.5));
   const order: string[] = [];
   while (queues.some((q) => q.length)) for (const q of queues) if (q.length) order.push(q.shift()!);
-  // big cities again near the front
-  order.splice(3, 0, "Dhaka");
-  order.splice(9, 0, "Chattogram");
-  order.splice(14, 0, "Dhaka");
-  order.splice(20, 0, "Sylhet");
-  order.splice(26, 0, "Rajshahi");
-  order.splice(33, 0, "Khulna");
   return order;
 }
 
@@ -200,25 +192,36 @@ function createRequests(users: SeedUser[]) {
   const [admin, volunteer, demoDonor] = users;
   const requesters = users.filter((u) => u.role === "donor");
 
-  // open ones were posted in the last 3 weeks for a date still ahead,
-  // closed ones are spread over 6 months with a date that has passed
+  // a calm map: only a few districts red (open now) and a few green (got a donor in the last 48 h),
+  // the rest is history. over all the requests every one of the 64 districts shows up
   const plan: RequestStatus[] = [
-    ...Array<RequestStatus>(30).fill("pending"),
-    ...Array<RequestStatus>(7).fill("inprogress"),
-    ...Array<RequestStatus>(24).fill("done"),
-    ...Array<RequestStatus>(9).fill("canceled"),
+    ...Array<RequestStatus>(8).fill("pending"), // 0-7: red
+    ...Array<RequestStatus>(22).fill("done"), // 8-29
+    ...Array<RequestStatus>(4).fill("inprogress"), // 30-33: 31 and 32 green, 30 and 33 taken days ago
+    ...Array<RequestStatus>(27).fill("done"), // 34-60: 34, 35, 36 green
+    ...Array<RequestStatus>(9).fill("canceled"), // 61-69
   ];
+  const GREEN = new Set([31, 32, 34, 35, 36]);
   // the demo donor owns one or two in every status, so their dashboard has something to show
   const demoOwned = new Set([0, 5, 30, 37, 40, 61]);
-  const openPlaces = openRequestDistricts();
-  let openIndex = 0;
+  // pending: one district per division, then the greens, then every other district once
+  const order = districtsByDivision();
+  const placeFor = new Map<number, string>();
+  plan.forEach((_s, i) => i < 8 && placeFor.set(i, order[i]));
+  [...GREEN].forEach((i, k) => placeFor.set(i, order[8 + k]));
+  let next = 13;
+  plan.forEach((_s, i) => !placeFor.has(i) && next < order.length && placeFor.set(i, order[next++]));
+  // a couple of urgent ones among the red, and the rare negatives that are short
+  const PENDING_URGENCY: Urgency[] = ["urgent", "critical", "normal", "urgent", "normal", "normal", "critical", "normal"];
+  const PENDING_GROUP: Record<number, BloodGroup> = { 2: "B-", 6: "O-" };
+  const HOUR_MS = HOUR;
 
   const list = plan.map((status, i): DonationRequestDoc => {
     const open = status === "pending" || status === "inprogress";
+    const green = GREEN.has(i);
     const requester = demoOwned.has(i) ? demoDonor : pick(requesters);
-    // open requests walk through every division so the map lights up all over the country,
-    // closed ones mostly happen where the requester lives
-    const hospitalDistrict = open ? openPlaces[openIndex++ % openPlaces.length] : rnd() < 0.75 ? requester.person.district : pick(openPlaces);
+    // the planned district, after that where the requester lives
+    const hospitalDistrict = placeFor.get(i) ?? (rnd() < 0.75 ? requester.person.district : pick(order));
     const { district, upazila } = place(hospitalDistrict);
     const hospital = pick(hospitalsIn(hospitalDistrict));
     const [recipientName, gender] = recipients[(i * 7) % recipients.length];
@@ -228,20 +231,26 @@ function createRequests(users: SeedUser[]) {
     let donationDate: string;
     if (open) {
       // planned operations get posted weeks ahead, emergencies the same week
-      const ago = Math.floor(40 * rnd() ** 1.4);
-      createdAt = at(addDays(today, -ago), between(7, 22));
+      let ago = Math.floor(40 * rnd() ** 1.4);
+      // taken a while ago: posted at least 4 days back so the donor step is older than 48 h
+      if (status === "inprogress" && !green) ago = Math.max(ago, 4);
+      createdAt = green ? new Date(Date.now() - between(20, 40) * HOUR_MS) : at(addDays(today, -ago), between(7, 22));
       donationDate = addDays(today, between(1, ago > 20 ? 20 : 12));
     } else {
       // a few closed ones in the last two weeks too, so the daily chart is not empty
       // more of them in the recent months: the site is growing
       const ago = i % 3 === 0 ? between(4, 13) : 14 + Math.floor(164 * rnd() ** 1.6);
-      createdAt = at(addDays(today, -ago), between(7, 22));
+      createdAt = green ? new Date(Date.now() - between(50, 80) * HOUR_MS) : at(addDays(today, -ago), between(7, 22));
       donationDate = addDays(dhakaDate(createdAt), between(1, Math.min(5, ago - 1)));
     }
-    const bloodGroup = rnd() < 0.6 ? requester.person.bloodGroup : pick(people).bloodGroup;
+    let bloodGroup = rnd() < 0.6 ? requester.person.bloodGroup : pick(people).bloodGroup;
     // about 1 in 5 critical, 3 in 10 urgent, the rest normal
     const roll = rnd();
-    const urgency: Urgency = roll < 0.2 ? "critical" : roll < 0.5 ? "urgent" : "normal";
+    let urgency: Urgency = roll < 0.2 ? "critical" : roll < 0.5 ? "urgent" : "normal";
+    if (status === "pending") {
+      urgency = PENDING_URGENCY[i];
+      bloodGroup = PENDING_GROUP[i] ?? bloodGroup;
+    }
 
     // closed critical ones, and every other closed urgent one, were real emergencies
     const fast = !open && (urgency === "critical" || (urgency === "urgent" && i % 2 === 0));
@@ -253,7 +262,9 @@ function createRequests(users: SeedUser[]) {
       donor = { id: helper._id.toHexString(), name: helper.name, email: helper.email };
       const wait = between(1, 20);
       // emergencies move fast: a donor within a few hours, not most of a day
-      const accepted = new Date(Math.min(createdAt.getTime() + (fast ? 1 + (i % 3) : wait) * HOUR, Date.now() - HOUR));
+      const accepted = green
+        ? new Date(Math.min(createdAt.getTime() + (2 + (i % 4)) * HOUR, Date.now() - HOUR))
+        : new Date(Math.min(createdAt.getTime() + (fast ? 1 + (i % 3) : wait) * HOUR, Date.now() - HOUR));
       history.push({ status: "inprogress", at: accepted, by: helper._id.toHexString() });
     }
     if (status === "done" || status === "canceled") {
@@ -264,6 +275,15 @@ function createRequests(users: SeedUser[]) {
         // given a few hours after the donor stepped in, on the same or the next day
         const taken = history.at(-1)!.at.getTime();
         closedAt = new Date(Math.min(taken + (3 + (i % 5)) * HOUR, Date.now() - HOUR));
+        donationDate = dhakaDate(closedAt);
+      }
+      if (green) {
+        // done inside the last 48 h: a green district on the map
+        closedAt = new Date(Date.now() - (3 + (i % 3) * 12) * HOUR);
+        donationDate = dhakaDate(closedAt);
+      } else if (closedAt.getTime() > Date.now() - 50 * HOUR) {
+        // everything else closed more than 48 h ago, so it is neither red nor green
+        closedAt = new Date(Date.now() - 50 * HOUR - between(0, 20) * HOUR);
         donationDate = dhakaDate(closedAt);
       }
       history.push({ status, at: closedAt, by: closer._id.toHexString() });
