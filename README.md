@@ -37,7 +37,7 @@ The name comes from `SITE_NAME` in `.env` (see `src/app/config`), so it shows up
 
 ## API
 
-All routes start with `/api`. Lists come back as `{ data, meta: { page, limit, total, pages } }`, single items as `{ data }`, errors as `{ success: false, message, code, errors? }`.
+All routes start with `/api`. Lists come back as `{ data, meta: { page, limit, total, pages } }`, single items as `{ data }`, errors as `{ success: false, message, code, errors? }`. The `message` is plain text you can show as it is (for bad input it is the first field problem, and `errors` lists every field). Text from SSLCommerz or the image host is never passed through.
 
 | Method | Route | Who |
 | --- | --- | --- |
