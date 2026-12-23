@@ -243,19 +243,30 @@ function createRequests(users: SeedUser[]) {
     const roll = rnd();
     const urgency: Urgency = roll < 0.2 ? "critical" : roll < 0.5 ? "urgent" : "normal";
 
+    // closed critical ones, and every other closed urgent one, were real emergencies
+    const fast = !open && (urgency === "critical" || (urgency === "urgent" && i % 2 === 0));
     const history: StatusChange[] = [{ status: "pending", at: createdAt, by: requester._id.toHexString() }];
     let donor: DonationRequestDoc["donor"];
     if (status !== "pending") {
       const sameGroup = users.filter((u) => u.person.bloodGroup === bloodGroup && !u._id.equals(requester._id) && u.role === "donor" && u !== demoDonor);
       const helper = sameGroup.length ? pick(sameGroup) : pick(users.slice(3));
       donor = { id: helper._id.toHexString(), name: helper.name, email: helper.email };
-      const accepted = new Date(Math.min(createdAt.getTime() + between(1, 20) * HOUR, Date.now() - HOUR));
+      const wait = between(1, 20);
+      // emergencies move fast: a donor within a few hours, not most of a day
+      const accepted = new Date(Math.min(createdAt.getTime() + (fast ? 1 + (i % 3) : wait) * HOUR, Date.now() - HOUR));
       history.push({ status: "inprogress", at: accepted, by: helper._id.toHexString() });
     }
     if (status === "done" || status === "canceled") {
       // most are closed by the requester, some by the volunteer or admin who followed them up
       const closer = i % 3 === 1 ? volunteer : i % 7 === 0 ? admin : requester;
-      history.push({ status, at: at(donationDate, between(12, 21)), by: closer._id.toHexString() });
+      let closedAt = at(donationDate, between(12, 21));
+      if (fast) {
+        // given a few hours after the donor stepped in, on the same or the next day
+        const taken = history.at(-1)!.at.getTime();
+        closedAt = new Date(Math.min(taken + (3 + (i % 5)) * HOUR, Date.now() - HOUR));
+        donationDate = dhakaDate(closedAt);
+      }
+      history.push({ status, at: closedAt, by: closer._id.toHexString() });
     }
 
     return {
