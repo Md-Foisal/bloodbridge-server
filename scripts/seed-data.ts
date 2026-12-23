@@ -119,11 +119,20 @@ export const messages: Array<[string, "m" | "f" | "any"]> = [
   ["Gallbladder operation for {name} is scheduled. The surgeon asked for one bag to be ready, please contact if you can come.", "any"],
 ];
 
+// sample inbox for the admin: mixed topics, a few already handled (daysAgo sets the order)
 export const contactMessages = [
-  { name: "Shakil Ahmed", email: "shakil.ahmed@gmail.com", message: "We want to arrange a blood donation camp at our university in Sylhet next month. Can your volunteers help us organise it?" },
-  { name: "Dr. Nafisa Kabir", email: "nafisa.kabir@outlook.com", message: "I work at a private clinic in Khulna. Is there a way for hospitals to post urgent requests directly?" },
-  { name: "Arman Hossain", email: "arman.hsn@yahoo.com", message: "I donated last week through a request on your site. Thank you for making it easy to find people who needed help." },
-  { name: "Mitu Rahman", email: "mitu.rahman@gmail.com", message: "How do I change my district on my profile? I moved from Bogura to Dhaka for work." },
+  { name: "Lena Fischer", email: "lena.fischer@gmail.com", topic: "donating", handled: false, daysAgo: 0.2,
+    message: "I visited Dhaka for three weeks last spring. Can I still donate, or do I have to wait a while after travelling?" },
+  { name: "Daniel Okafor", email: "daniel.okafor@outlook.com", topic: "request", handled: false, daysAgo: 1,
+    message: "I posted a request for my father yesterday but I typed the wrong hospital. I edited it, will donors see the new address?" },
+  { name: "Priya Nair", email: "priya.nair@yahoo.com", topic: "site", handled: false, daysAgo: 3,
+    message: "The map on the home page is lovely. On my phone the blood group chips are a little small to tap, just letting you know." },
+  { name: "Mateo García", email: "mateo.garcia@gmail.com", topic: "other", handled: true, daysAgo: 8,
+    message: "Our student club would like to run a donation drive with you next month. Who is the best person to talk to?" },
+  { name: "Aisha Rahman", email: "aisha.rahman@gmail.com", topic: "donating", handled: true, daysAgo: 15,
+    message: "I donated through a request last week. Thank you for making it so easy to find someone who needed my group." },
+  { name: "Tom Becker", email: "tom.becker@proton.me", topic: "site", handled: true, daysAgo: 27,
+    message: "How do I change my district on my profile? I moved for work and want to show up in the right searches." },
 ];
 
 export const cardTypes = ["BKASH-BKash", "NAGAD-Nagad", "VISA-Dutch Bangla", "MASTER-BRAC Bank", "DBBLMOBILEB-Dbbl Mobile Banking", "ROCKET-Rocket"];

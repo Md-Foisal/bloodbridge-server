@@ -448,12 +448,19 @@ try {
   await db.collection("notifications").insertMany(createNotifications(users, requests));
   await db.collection("fundings").insertMany(fundings);
   await db.collection("contactMessages").insertMany(
-    contactMessages.map((m, i) => ({
-      ...m,
-      email: `${m.email.split("@")[0]}@${domain}`,
-      createdAt: new Date(Date.now() - (i * 9 + 2) * DAY),
-      seed: true,
-    })),
+    contactMessages.map(({ handled, daysAgo, ...m }) => {
+      const createdAt = new Date(Date.now() - daysAgo * DAY);
+      return {
+        ...m,
+        email: `${m.email.split("@")[0]}@${domain}`,
+        status: handled ? "handled" : "new",
+        // the admin answered within a day
+        handledAt: handled ? new Date(createdAt.getTime() + 0.4 * DAY) : null,
+        handledBy: handled ? users[0]._id.toHexString() : null, // the demo admin
+        createdAt,
+        seed: true,
+      };
+    }),
   );
 
   const count = (s: string) => requests.filter((r) => r.status === s).length;
