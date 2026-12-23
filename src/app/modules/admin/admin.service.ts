@@ -10,23 +10,52 @@ import { toPublicUser } from "../user/user.utils.js";
 import type { UserListQuery } from "./admin.interface.js";
 
 async function listUsers(query: UserListQuery) {
-  const filter: Filter<UserDoc> = {};
+  const statusPart: Filter<UserDoc> = {};
   // old accounts made before the status field count as active
-  if (query.status === "active") filter.status = { $ne: "blocked" };
-  if (query.status === "blocked") filter.status = "blocked";
-  if (query.role === "donor") filter.role = { $nin: ["admin", "volunteer"] };
-  else if (query.role) filter.role = query.role;
+  if (query.status === "active") statusPart.status = { $ne: "blocked" };
+  if (query.status === "blocked") statusPart.status = "blocked";
+  const rolePart: Filter<UserDoc> = {};
+  if (query.role === "donor") rolePart.role = { $nin: ["admin", "volunteer"] };
+  else if (query.role) rolePart.role = query.role;
+  const searchPart: Filter<UserDoc> = {};
   if (query.search) {
     const re = new RegExp(escapeRegex(query.search), "i");
-    filter.$or = [{ name: re }, { email: re }];
+    searchPart.$or = [{ name: re }, { email: re }];
   }
+  const filter = { ...statusPart, ...rolePart, ...searchPart };
 
   const users = await usersCol();
-  const [docs, total] = await Promise.all([
+  // chip counts in one go: status counts keep the role and search filters, role counts keep status and search
+  const [docs, total, facets] = await Promise.all([
     users.find(filter).sort({ createdAt: -1, _id: -1 }).skip(skipFor(query)).limit(query.limit).toArray(),
     users.countDocuments(filter),
+    users
+      .aggregate<{ byStatus: Array<{ _id: string; count: number }>; byRole: Array<{ _id: string; count: number }> }>([
+        { $match: searchPart },
+        {
+          $facet: {
+            byStatus: [
+              { $match: rolePart },
+              { $group: { _id: { $cond: [{ $eq: ["$status", "blocked"] }, "blocked", "active"] }, count: { $sum: 1 } } },
+            ],
+            byRole: [
+              { $match: statusPart },
+              { $group: { _id: { $cond: [{ $in: ["$role", ["admin", "volunteer"]] }, "$role", "donor"] }, count: { $sum: 1 } } },
+            ],
+          },
+        },
+      ])
+      .next(),
   ]);
-  return paged(docs.map(toPublicUser), total, query);
+  const count = (rows: Array<{ _id: string; count: number }> | undefined, key: string) => rows?.find((r) => r._id === key)?.count ?? 0;
+  const counts = {
+    active: count(facets?.byStatus, "active"),
+    blocked: count(facets?.byStatus, "blocked"),
+    admin: count(facets?.byRole, "admin"),
+    volunteer: count(facets?.byRole, "volunteer"),
+    donor: count(facets?.byRole, "donor"),
+  };
+  return paged(docs.map(toPublicUser), total, query, { counts });
 }
 
 // an admin changing their own role or blocking themselves would lock them out

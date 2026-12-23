@@ -2,7 +2,7 @@ import { ObjectId, type Filter } from "mongodb";
 import { requestsCol, usersCol } from "../../config/collections.js";
 import type { AuthUser } from "../../middlewares/auth.js";
 import { AppError } from "../../utils/AppError.js";
-import { URGENCIES, type RequestStatus, type Urgency } from "../../utils/constants.js";
+import { REQUEST_STATUSES, URGENCIES, type RequestStatus, type Urgency } from "../../utils/constants.js";
 import { addDays, dhakaDate, dhakaDayStart, readableDateTime, stillAheadFilter } from "../../utils/dates.js";
 import { escapeRegex, paged, skipFor, type PageQuery } from "../../utils/pagination.js";
 import { geoService } from "../geo/geo.service.js";
@@ -30,13 +30,18 @@ const shape = <T extends DonationRequestDoc>(doc: T) => ({ ...doc, urgency: doc.
 const urgencyMatch = (urgency?: Urgency): Filter<DonationRequestDoc> =>
   !urgency ? {} : urgency === "normal" ? { urgency: { $nin: ["critical", "urgent"] } } : { urgency };
 
-async function list(filter: Filter<DonationRequestDoc>, query: PageQuery) {
+// one page of requests plus how many there are per status. the counts use the same filters
+// minus the status one, so the header chips can show every status at once
+async function list(filter: Filter<DonationRequestDoc>, query: PageQuery & { status?: RequestStatus }) {
   const col = await requestsCol();
-  const [data, total] = await Promise.all([
-    col.find(filter).sort(newestFirst).skip(skipFor(query)).limit(query.limit).toArray(),
-    col.countDocuments(filter),
+  const listFilter = query.status ? { ...filter, status: query.status } : filter;
+  const [data, total, statusRows] = await Promise.all([
+    col.find(listFilter).sort(newestFirst).skip(skipFor(query)).limit(query.limit).toArray(),
+    col.countDocuments(listFilter),
+    col.aggregate<{ _id: RequestStatus; count: number }>([{ $match: filter }, { $group: { _id: "$status", count: { $sum: 1 } } }]).toArray(),
   ]);
-  return paged(data.map(shape), total, query);
+  const counts = Object.fromEntries(REQUEST_STATUSES.map((s) => [s, statusRows.find((r) => r._id === s)?.count ?? 0]));
+  return paged(data.map(shape), total, query, { counts });
 }
 
 async function findOr404(id: ObjectId) {
@@ -82,7 +87,7 @@ async function create(user: AuthUser, input: CreateRequestInput) {
 }
 
 const mine = (user: AuthUser, query: PageQuery & { status?: RequestStatus; urgency?: Urgency }) =>
-  list({ requesterId: user._id, ...(query.status && { status: query.status }), ...urgencyMatch(query.urgency) }, query);
+  list({ requesterId: user._id, ...urgencyMatch(query.urgency) }, query);
 
 const recent = async (user: AuthUser) =>
   (await (await requestsCol()).find({ requesterId: user._id }).sort(newestFirst).limit(3).toArray()).map(shape);
@@ -190,7 +195,6 @@ function all(
   query: PageQuery & { status?: RequestStatus; bloodGroup?: string; districtId?: string; search?: string; urgency?: Urgency },
 ) {
   const filter: Filter<DonationRequestDoc> = { ...urgencyMatch(query.urgency) };
-  if (query.status) filter.status = query.status;
   if (query.bloodGroup) filter.bloodGroup = query.bloodGroup as DonationRequestDoc["bloodGroup"];
   if (query.districtId) filter.recipientDistrictId = query.districtId;
   if (query.search) {
