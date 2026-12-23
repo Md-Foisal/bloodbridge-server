@@ -59,7 +59,7 @@ All routes start with `/api`. Lists come back as `{ data, meta: { page, limit, t
 | GET / PATCH | `/users/me` | logged in |
 | GET | `/users/me/donations` | logged in |
 | POST | `/requests` | logged in, active |
-| GET | `/requests/mine?status&urgency&page&limit` (`meta.counts` per status) | logged in |
+| GET | `/requests/mine?status&urgency&page&limit` (`meta.counts`: all and per status, ignores the status and urgency filters) | logged in |
 | GET | `/requests/mine/recent` | logged in |
 | GET | `/requests/:id` | logged in |
 | PATCH / DELETE | `/requests/:id` | requester or admin |
@@ -70,10 +70,10 @@ All routes start with `/api`. Lists come back as `{ data, meta: { page, limit, t
 | GET | `/fundings?page&limit` | logged in |
 | POST | `/fundings/checkout` | logged in, active |
 | POST | `/fundings/ssl/success`, `/fail`, `/cancel`, `/ipn` | SSLCommerz |
-| GET | `/requests?status&urgency&search&bloodGroup&districtId&page&limit` (`meta.counts` per status, same filters minus status) | volunteer, admin |
+| GET | `/requests?status&urgency&search&bloodGroup&districtId&page&limit` (`meta.counts`: all and per status, keeps search, group and district, ignores status and urgency) | volunteer, admin |
 | GET | `/stats/dashboard` | volunteer, admin |
 | GET | `/stats/volunteer` (needs a volunteer today, requests I handled, pending queue) | volunteer, admin |
-| GET | `/admin/users?status&role&search&page&limit` (`meta.counts`: active, blocked, admin, volunteer, donor) | admin |
+| GET | `/admin/users?status&role&search&page&limit` (`meta.counts`: all, active, blocked, donor, volunteer, admin over every user, no filters) | admin |
 | PATCH | `/admin/users/:id/status`, `/admin/users/:id/role` | admin |
 | GET | `/contact?page&limit&status` (`meta.newCount`) | admin |
 | GET | `/contact/count` | admin |

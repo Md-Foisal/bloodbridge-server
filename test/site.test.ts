@@ -287,7 +287,7 @@ describe("districts helped lately", () => {
 });
 
 describe("status counts in list meta", () => {
-  test("all requests and all users carry chip counts that skip their own filter", async () => {
+  test("all requests and all users carry chip counts that ignore status, urgency and role filters", async () => {
     const admin = await api.as("admin");
     const owner = await api.as("donor");
     await api.addRequest(owner, { status: "pending", bloodGroup: "O-" });
@@ -295,22 +295,26 @@ describe("status counts in list meta", () => {
     await api.addRequest(owner, { status: "done", bloodGroup: "O-" });
     await api.addRequest(owner, { status: "canceled", bloodGroup: "O-", urgency: "critical" });
 
+    const every = { all: 4, pending: 2, inprogress: 0, done: 1, canceled: 1 };
     const all = await admin.get("/api/requests?status=done&limit=1");
     assert.equal(all.body.meta.total, 1);
-    assert.deepEqual(all.body.meta.counts, { pending: 2, inprogress: 0, done: 1, canceled: 1 });
-    assert.deepEqual((await admin.get("/api/requests?bloodGroup=O-")).body.meta.counts, { pending: 1, inprogress: 0, done: 1, canceled: 1 });
-    assert.deepEqual((await admin.get("/api/requests?urgency=critical")).body.meta.counts, { pending: 0, inprogress: 0, done: 0, canceled: 1 });
+    assert.deepEqual(all.body.meta.counts, every);
+    assert.deepEqual((await admin.get("/api/requests?urgency=critical")).body.meta.counts, every);
+    assert.equal((await admin.get("/api/requests?urgency=critical")).body.meta.total, 1);
+    // the scope (blood group here) still applies
+    assert.deepEqual((await admin.get("/api/requests?bloodGroup=O-")).body.meta.counts, { all: 3, pending: 1, inprogress: 0, done: 1, canceled: 1 });
+    // empty list, counts still there
+    const none = await admin.get("/api/requests?search=nobody-here");
+    assert.deepEqual([none.body.data, none.body.meta.counts], [[], { all: 0, pending: 0, inprogress: 0, done: 0, canceled: 0 }]);
 
     await api.users.deleteMany({ _id: { $nin: [admin._id, owner._id] } });
     await api.as("volunteer", { name: "Vera Volunteer" });
     await api.as("donor", { name: "Bob Blocked", status: "blocked" });
     await api.as("donor", { name: "Old Account", status: undefined, role: undefined as never });
-    const users = await admin.get("/api/admin/users?status=blocked");
-    assert.equal(users.body.meta.total, 1);
-    // status counts keep the role filter (none here), role counts keep the status filter (blocked)
-    assert.deepEqual(users.body.meta.counts, { active: 4, blocked: 1, admin: 0, volunteer: 0, donor: 1 });
-    assert.deepEqual((await admin.get("/api/admin/users")).body.meta.counts, { active: 4, blocked: 1, admin: 1, volunteer: 1, donor: 3 });
-    assert.deepEqual((await admin.get("/api/admin/users?role=volunteer")).body.meta.counts, { active: 1, blocked: 0, admin: 1, volunteer: 1, donor: 3 });
-    assert.deepEqual((await admin.get("/api/admin/users?search=bob")).body.meta.counts, { active: 0, blocked: 1, admin: 0, volunteer: 0, donor: 1 });
+    const everyone = { all: 5, active: 4, blocked: 1, donor: 3, volunteer: 1, admin: 1 };
+    for (const q of ["", "?status=blocked", "?role=volunteer", "?search=bob", "?search=nobody&page=3"]) {
+      assert.deepEqual((await admin.get(`/api/admin/users${q}`)).body.meta.counts, everyone, q);
+    }
+    assert.equal((await admin.get("/api/admin/users?status=blocked")).body.meta.total, 1);
   });
 });

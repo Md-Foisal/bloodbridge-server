@@ -30,17 +30,19 @@ const shape = <T extends DonationRequestDoc>(doc: T) => ({ ...doc, urgency: doc.
 const urgencyMatch = (urgency?: Urgency): Filter<DonationRequestDoc> =>
   !urgency ? {} : urgency === "normal" ? { urgency: { $nin: ["critical", "urgent"] } } : { urgency };
 
-// one page of requests plus how many there are per status. the counts use the same filters
-// minus the status one, so the header chips can show every status at once
-async function list(filter: Filter<DonationRequestDoc>, query: PageQuery & { status?: RequestStatus }) {
+// one page of requests plus how many there are per status for the header chips.
+// scope = what this list is about (mine, or the search/group/district on all), without the
+// status and urgency filters, so the chips stay put when one is clicked
+async function list(scope: Filter<DonationRequestDoc>, query: PageQuery & { status?: RequestStatus; urgency?: Urgency }) {
   const col = await requestsCol();
-  const listFilter = query.status ? { ...filter, status: query.status } : filter;
+  const listFilter = { ...scope, ...(query.status && { status: query.status }), ...urgencyMatch(query.urgency) };
   const [data, total, statusRows] = await Promise.all([
     col.find(listFilter).sort(newestFirst).skip(skipFor(query)).limit(query.limit).toArray(),
     col.countDocuments(listFilter),
-    col.aggregate<{ _id: RequestStatus; count: number }>([{ $match: filter }, { $group: { _id: "$status", count: { $sum: 1 } } }]).toArray(),
+    col.aggregate<{ _id: RequestStatus; count: number }>([{ $match: scope }, { $group: { _id: "$status", count: { $sum: 1 } } }]).toArray(),
   ]);
-  const counts = Object.fromEntries(REQUEST_STATUSES.map((s) => [s, statusRows.find((r) => r._id === s)?.count ?? 0]));
+  const per = Object.fromEntries(REQUEST_STATUSES.map((s) => [s, statusRows.find((r) => r._id === s)?.count ?? 0]));
+  const counts = { all: statusRows.reduce((n, r) => n + r.count, 0), ...per };
   return paged(data.map(shape), total, query, { counts });
 }
 
@@ -87,7 +89,7 @@ async function create(user: AuthUser, input: CreateRequestInput) {
 }
 
 const mine = (user: AuthUser, query: PageQuery & { status?: RequestStatus; urgency?: Urgency }) =>
-  list({ requesterId: user._id, ...urgencyMatch(query.urgency) }, query);
+  list({ requesterId: user._id }, query);
 
 const recent = async (user: AuthUser) =>
   (await (await requestsCol()).find({ requesterId: user._id }).sort(newestFirst).limit(3).toArray()).map(shape);
@@ -194,7 +196,7 @@ async function volunteerOverview(user: AuthUser) {
 function all(
   query: PageQuery & { status?: RequestStatus; bloodGroup?: string; districtId?: string; search?: string; urgency?: Urgency },
 ) {
-  const filter: Filter<DonationRequestDoc> = { ...urgencyMatch(query.urgency) };
+  const filter: Filter<DonationRequestDoc> = {};
   if (query.bloodGroup) filter.bloodGroup = query.bloodGroup as DonationRequestDoc["bloodGroup"];
   if (query.districtId) filter.recipientDistrictId = query.districtId;
   if (query.search) {

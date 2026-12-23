@@ -66,7 +66,7 @@ describe("my requests", () => {
 
     const page1 = await me.get("/api/requests/mine?page=1&limit=3");
     assert.equal(page1.status, 200);
-    const counts = { pending: 3, inprogress: 1, done: 2, canceled: 1 };
+    const counts = { all: 7, pending: 3, inprogress: 1, done: 2, canceled: 1 };
     assert.deepEqual(page1.body.meta, { page: 1, limit: 3, total: 7, pages: 3, counts });
     assert.equal(page1.body.data.length, 3);
     assert.equal(page1.body.data[0].recipientName, "Patient 6");
@@ -78,7 +78,7 @@ describe("my requests", () => {
     assert.equal(pending.body.meta.total, 3);
     // the counts ignore the status filter, so every chip still has its number (and never count other people's)
     assert.deepEqual(pending.body.meta.counts, counts);
-    assert.deepEqual((await me.get("/api/requests/mine?urgency=critical")).body.meta.counts, { pending: 0, inprogress: 0, done: 0, canceled: 0 });
+    assert.deepEqual((await me.get("/api/requests/mine?urgency=critical")).body.meta.counts, counts, "urgency filter ignored too");
     assert.ok(pending.body.data.every((r: { status: string }) => r.status === "pending"));
 
     // empty filter means all, a bad one is a 400
