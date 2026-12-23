@@ -53,6 +53,70 @@ describe("contact", () => {
     assert.equal(list.body.data[0].name, "Rumana Akter");
   });
 
+  test("admin inbox: topic, status, filter, new count, mark handled", async () => {
+    const contact = api.db.collection("contactMessages");
+    await contact.deleteMany({});
+    const t = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60000);
+    // an old message from before topic/status existed
+    await contact.insertOne({ name: "Old One", email: "old@mail.com", message: "Sent before the inbox had a status.", createdAt: t(300) });
+    const sent = await api.request("POST", "/api/contact", {
+      headers: { "x-forwarded-for": "198.51.100.7" },
+      body: { name: "Lena Fischer", email: "lena@mail.com", topic: "donating", message: "Can I donate if I visited Bangladesh last year?" },
+    });
+    assert.equal(sent.status, 201);
+    assert.equal(sent.body.data.topic, "donating");
+    assert.equal(sent.body.data.status, "new");
+    const noTopic = await api.request("POST", "/api/contact", {
+      headers: { "x-forwarded-for": "198.51.100.7" },
+      body: { name: "Kenji Sato", email: "kenji@mail.com", message: "The map does not load on my old tablet." },
+    });
+    assert.equal(noTopic.body.data.topic, "other");
+    const bad = await api.request("POST", "/api/contact", {
+      headers: { "x-forwarded-for": "198.51.100.7" },
+      body: { name: "Kenji Sato", email: "kenji@mail.com", topic: "spam", message: "The map does not load on my old tablet." },
+    });
+    assert.equal(bad.status, 400);
+
+    const admin = await api.as("admin");
+    let list = await admin.get("/api/contact");
+    assert.deepEqual(list.body.data.map((m: { name: string }) => m.name), ["Kenji Sato", "Lena Fischer", "Old One"]);
+    assert.equal(list.body.meta.newCount, 3);
+    assert.deepEqual([list.body.data[2].topic, list.body.data[2].status, list.body.data[2].handledAt], ["other", "new", null]);
+    assert.deepEqual((await admin.get("/api/contact/count")).body.data, { new: 3 });
+
+    // mark the old one handled
+    const oldId = list.body.data[2]._id;
+    const done = await admin.patch(`/api/contact/${oldId}`, { status: "handled" });
+    assert.equal(done.status, 200);
+    assert.equal(done.body.data.status, "handled");
+    assert.equal(done.body.data.handledBy, admin.id);
+    assert.ok(Date.parse(done.body.data.handledAt));
+    assert.deepEqual((await admin.get("/api/contact/count")).body.data, { new: 2 });
+
+    const handled = await admin.get("/api/contact?status=handled");
+    assert.deepEqual(handled.body.data.map((m: { name: string }) => m.name), ["Old One"]);
+    assert.equal(handled.body.meta.total, 1);
+    assert.equal(handled.body.meta.newCount, 2);
+    list = await admin.get("/api/contact?status=new&limit=1&page=2");
+    assert.deepEqual(list.body.data.map((m: { name: string }) => m.name), ["Lena Fischer"]);
+    assert.deepEqual([list.body.meta.total, list.body.meta.pages], [2, 2]);
+    assert.equal((await admin.get("/api/contact?status=archived")).status, 400);
+
+    // and back to new
+    const back = await admin.patch(`/api/contact/${oldId}`, { status: "new" });
+    assert.deepEqual([back.body.data.status, back.body.data.handledAt, back.body.data.handledBy], ["new", null, null]);
+    assert.equal((await admin.patch(`/api/contact/${oldId}`, { status: "deleted" })).status, 400);
+    assert.equal((await admin.patch("/api/contact/000000000000000000000000", { status: "handled" })).status, 404);
+    assert.equal((await admin.patch("/api/contact/nope", { status: "handled" })).status, 400);
+
+    // admin only
+    for (const who of [await api.as("volunteer"), await api.as("donor")]) {
+      assert.equal((await who.get("/api/contact/count")).status, 403);
+      assert.equal((await who.patch(`/api/contact/${oldId}`, { status: "handled" })).status, 403);
+    }
+    assert.equal((await api.request("GET", "/api/contact/count")).status, 401);
+  });
+
   test("rate limited per ip", async () => {
     const send = () =>
       api.request("POST", "/api/contact", {

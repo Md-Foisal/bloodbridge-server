@@ -49,7 +49,7 @@ All routes start with `/api`. Lists come back as `{ data, meta: { page, limit, t
 | GET | `/stats/faces?limit` | public (cached 60 s) |
 | GET | `/stats/band?range` (7d, 6m, all) | public (cached 60 s) |
 | GET | `/stats/flow` (last 180 days: median minutes to a donor and to done, share done within 24 h, share canceled, each with its count) | public (cached 60 s) |
-| POST | `/contact` | public |
+| POST | `/contact` (topic: donating, request, site, other) | public |
 | POST | `/chat` | public (streamed text) |
 | GET / PATCH | `/users/me` | logged in |
 | GET | `/users/me/donations` | logged in |
@@ -70,7 +70,9 @@ All routes start with `/api`. Lists come back as `{ data, meta: { page, limit, t
 | GET | `/stats/volunteer` (needs a volunteer today, requests I handled, pending queue) | volunteer, admin |
 | GET | `/admin/users?status&role&search&page&limit` | admin |
 | PATCH | `/admin/users/:id/status`, `/admin/users/:id/role` | admin |
-| GET | `/contact` | admin |
+| GET | `/contact?page&limit&status` (`meta.newCount`) | admin |
+| GET | `/contact/count` | admin |
+| PATCH | `/contact/:id` (status: new or handled) | admin |
 
 ## How a private request is checked
 
