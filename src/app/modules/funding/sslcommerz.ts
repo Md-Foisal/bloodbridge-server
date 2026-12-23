@@ -51,7 +51,9 @@ export async function initSession(input: InitSessionInput): Promise<string> {
   const body = (await res?.json().catch(() => null)) as { status?: string; GatewayPageURL?: string; failedreason?: string } | null;
 
   if (!body || body.status !== "SUCCESS" || !body.GatewayPageURL) {
-    throw new AppError(502, body?.failedreason || "The payment gateway is not answering, please try again", "PAYMENT_INIT_FAILED");
+    // the gateway's own reason is for us, not for the person paying
+    if (body?.failedreason) console.error("sslcommerz refused the session:", body.failedreason);
+    throw new AppError(502, "The payment could not be started. Please try again.", "PAYMENT_INIT_FAILED");
   }
   return body.GatewayPageURL;
 }

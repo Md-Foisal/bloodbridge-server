@@ -222,3 +222,24 @@ describe("how a request moves", () => {
     assert.ok(!raw.includes(owner.doc.email) && !raw.includes(owner.doc.name) && !raw.includes(owner.id), "no ids, names or emails");
   });
 });
+
+describe("friendly error messages", () => {
+  test("validation sends the field message alone, same status uses a readable label", async () => {
+    const donor = await api.as("donor");
+    const res = await donor.post("/api/contact", {});
+    // one public form and one logged in form
+    const bad = await donor.patch("/api/users/me", { name: "" });
+    for (const r of [res, bad]) {
+      assert.equal(r.status, 400);
+      assert.doesNotMatch(r.body.message, /Validation failed/);
+      assert.equal(r.body.code, "VALIDATION_ERROR");
+      assert.equal(r.body.message, r.body.errors[0].message);
+    }
+
+    const admin = await api.as("admin");
+    const id = await api.addRequest(donor, { status: "inprogress" });
+    const same = await admin.patch(`/api/requests/${id}/status`, { status: "inprogress" });
+    assert.equal(same.status, 409);
+    assert.equal(same.body.message, "This request is already in progress");
+  });
+});

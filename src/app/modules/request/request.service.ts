@@ -267,7 +267,8 @@ async function changeStatus(user: AuthUser, id: ObjectId, status: RequestStatus)
     }
   }
   if (doc.status === status) {
-    throw new AppError(409, `This request is already ${status}`, "SAME_STATUS");
+    const label = { pending: "pending", inprogress: "in progress", done: "done", canceled: "canceled" }[status];
+    throw new AppError(409, `This request is already ${label}`, "SAME_STATUS");
   }
 
   const now = new Date();

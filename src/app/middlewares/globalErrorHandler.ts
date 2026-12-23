@@ -14,7 +14,8 @@ export function globalErrorHandler(err: unknown, _req: Request, res: Response, n
     const errors = err.issues.map((issue) => ({ path: issue.path.join("."), message: issue.message }));
     return res.status(400).json({
       success: false,
-      message: errors[0]?.message ? `Validation failed: ${errors[0].message}` : "Validation failed",
+      // the first field message on its own reads best in a toast
+      message: errors[0]?.message ?? "Please check the form and try again",
       code: "VALIDATION_ERROR",
       errors,
     });
