@@ -24,27 +24,30 @@ beforeEach(async () => {
 const notes = (userId: ObjectId) =>
   api.db.collection<{ userId: ObjectId; type: string; title: string; body: string }>("notifications").find({ userId }).sort({ _id: 1 }).toArray();
 
-describe("donate checks", () => {
-  test("a resting donor or an unsuitable group gets a clear 400, a second confirm a 409", async () => {
+describe("donate warnings", () => {
+  test("a resting donor or an unsuitable group still gets through, with a warning to show", async () => {
     const owner = await api.as("donor");
+    const resting = await api.as("donor", { bloodGroup: "B+", lastDonatedAt: addDays(dhakaDate(), -30) });
     const id = await api.addRequest(owner, { bloodGroup: "O+" });
 
-    const resting = await api.as("donor", { bloodGroup: "O+", lastDonatedAt: addDays(dhakaDate(), -30) });
-    const r1 = await resting.post(`/api/requests/${id}/donate`);
-    assert.deepEqual([r1.status, r1.body.code], [400, "NOT_ELIGIBLE"]);
-    assert.match(r1.body.message, /You can give blood again from \d+ \w+ \d{4}/);
+    // the details page tells them before they press Donate, the owner gets no warnings
+    const before = (await resting.get(`/api/requests/${id}`)).body.data.warnings;
+    assert.deepEqual(before.map((w: { code: string }) => w.code), ["NOT_ELIGIBLE", "NOT_COMPATIBLE"]);
+    assert.match(before[0].message, /Doctors advise waiting until \d+ \w+ \d{4}/);
+    assert.equal(before[1].message, "A O+ patient usually needs O+, O-. Your group is B+");
+    assert.equal((await owner.get(`/api/requests/${id}`)).body.data.warnings, undefined);
 
-    const wrong = await api.as("donor", { bloodGroup: "B+" });
-    const r2 = await wrong.post(`/api/requests/${id}/donate`);
-    assert.deepEqual([r2.status, r2.body.code], [400, "NOT_COMPATIBLE"]);
-    assert.equal(r2.body.message, "A O+ patient can't take B+ blood. Suitable groups: O+, O-");
+    // the brief's flow is never blocked: pending -> inprogress
+    const r = await resting.post(`/api/requests/${id}/donate`);
+    assert.equal(r.status, 200);
+    assert.deepEqual([r.body.data.status, r.body.data.donor.email], ["inprogress", resting.doc.email]);
+    assert.equal(r.body.data.warnings.length, 2);
+    assert.equal((await resting.post(`/api/requests/${id}/donate`)).body.code, "ALREADY_DONOR");
 
-    // 90 days rested and O-: fine, one bag means inprogress straight away, as before
-    const good = await api.as("donor", { bloodGroup: "O-", lastDonatedAt: addDays(dhakaDate(), -90) });
-    const r3 = await good.post(`/api/requests/${id}/donate`);
-    assert.equal(r3.status, 200);
-    assert.deepEqual([r3.body.data.status, r3.body.data.donor.email, r3.body.data.confirmedCount, r3.body.data.unitsNeeded], ["inprogress", good.doc.email, 1, 1]);
-    assert.equal((await good.post(`/api/requests/${id}/donate`)).body.code, "ALREADY_DONOR");
+    // a rested, suitable donor gets no warnings
+    const fine = await api.as("donor", { bloodGroup: "O-", lastDonatedAt: addDays(dhakaDate(), -90) });
+    const other = await api.addRequest(owner, { bloodGroup: "O+" });
+    assert.deepEqual((await fine.post(`/api/requests/${other}/donate`)).body.data.warnings, []);
   });
 });
 
@@ -57,12 +60,12 @@ describe("more than one bag", () => {
     assert.equal((await owner.post("/api/requests", newRequest({ unitsNeeded: 5 }))).status, 400);
 
     const [a, b, c, d] = [await api.as("donor", { name: "Ann" }), await api.as("donor", { name: "Ben" }), await api.as("donor", { name: "Cal" }), await api.as("donor")];
+    // the first donor moves it to inprogress like always, more can still join
     let r = await a.post(`/api/requests/${id}/donate`);
-    assert.deepEqual([r.body.data.status, r.body.data.confirmedCount, r.body.data.donor.name], ["pending", 1, "Ann"]);
+    assert.deepEqual([r.body.data.status, r.body.data.confirmedCount, r.body.data.donor.name], ["inprogress", 1, "Ann"]);
     r = await b.post(`/api/requests/${id}/donate`);
-    assert.deepEqual([r.body.data.status, r.body.data.confirmedCount], ["pending", 2]);
-    // still on the public list while it needs more donors
-    assert.equal((await api.request("GET", "/api/requests/pending")).body.meta.total, 1);
+    assert.deepEqual([r.body.data.status, r.body.data.confirmedCount], ["inprogress", 2]);
+    assert.equal(r.body.data.statusHistory.filter((h: { status: string }) => h.status === "inprogress").length, 1);
     r = await c.post(`/api/requests/${id}/donate`);
     assert.deepEqual([r.body.data.status, r.body.data.donors.map((x: { name: string }) => x.name), r.body.data.donor.name], ["inprogress", ["Ann", "Ben", "Cal"], "Ann"]);
     assert.equal((await d.post(`/api/requests/${id}/donate`)).body.code, "NOT_PENDING");
@@ -107,7 +110,7 @@ describe("I can't make it", () => {
     assert.equal((await (await api.as("donor")).post(`/api/requests/${id}/donate`)).body.data.status, "inprogress");
   });
 
-  test("with more bags the others stay and the first donor moves up", async () => {
+  test("with more bags the others stay, it stays in progress and the first donor moves up", async () => {
     const owner = await api.as("donor");
     const id = await api.addRequest(owner, { unitsNeeded: 2 });
     const a = await api.as("donor", { name: "Ann" });
@@ -115,7 +118,10 @@ describe("I can't make it", () => {
     await a.post(`/api/requests/${id}/donate`);
     await b.post(`/api/requests/${id}/donate`);
     const r = await a.post(`/api/requests/${id}/withdraw`, { reason: "cant_travel" });
-    assert.deepEqual([r.body.data.status, r.body.data.donor.name, r.body.data.confirmedCount], ["pending", "Ben", 1]);
+    assert.deepEqual([r.body.data.status, r.body.data.donor.name, r.body.data.confirmedCount], ["inprogress", "Ben", 1]);
+    // the last one leaving opens it again
+    const last = await b.post(`/api/requests/${id}/withdraw`, { reason: "other" });
+    assert.deepEqual([last.body.data.status, last.body.data.donor], ["pending", undefined]);
   });
 });
 

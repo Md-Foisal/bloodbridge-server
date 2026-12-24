@@ -107,7 +107,8 @@ async function details(user: AuthUser, id: ObjectId) {
   const owner = isOwner(user, doc);
   const donor = isDonorOf(user, doc);
   const mayKnowDonor = owner || donor || user.role === "admin" || user.role === "volunteer";
-  const shaped = shape(doc);
+  // what the confirm modal should mention if this person presses Donate
+  const shaped = { ...shape(doc), ...(!owner && !donor && { warnings: donateWarnings(user, doc) }) };
   if (!mayKnowDonor) {
     const { donor: _d, donors: _all, withdrawals: _w, thankYouNote: _n, ...rest } = shaped;
     return rest;
@@ -420,24 +421,31 @@ async function changeStatus(user: AuthUser, id: ObjectId, status: RequestStatus,
   return shape(updated);
 }
 
-// can this person give to this patient: rested 90 days and a suitable blood group
-function assertCanGive(user: AuthUser, doc: DonationRequestDoc) {
-  const { lastDonatedAt, bloodGroup } = user.doc;
-  if (!isEligible(lastDonatedAt)) {
-    const next = nextEligibleDate(lastDonatedAt)!;
-    throw new AppError(400, `You donated recently. You can give blood again from ${readableDateTime(next)}`, "NOT_ELIGIBLE");
-  }
-  if (!bloodGroup || !CAN_RECEIVE_FROM[doc.bloodGroup].includes(bloodGroup)) {
-    throw new AppError(
-      400,
-      `A ${doc.bloodGroup} patient can't take ${bloodGroup} blood. Suitable groups: ${CAN_RECEIVE_FROM[doc.bloodGroup].join(", ")}`,
-      "NOT_COMPATIBLE",
-    );
-  }
+export interface DonateWarning {
+  code: "NOT_ELIGIBLE" | "NOT_COMPATIBLE";
+  message: string;
 }
 
-// details page "Donate" button. one bag (the usual case): pending -> inprogress with this donor.
-// more bags: each donor is added and it moves to inprogress once enough have said yes
+// things the donor should know before saying yes: not rested 90 days yet, or a blood group that
+// doesn't suit the patient. they are warnings, not a block: the confirm modal shows them
+function donateWarnings(user: AuthUser, doc: DonationRequestDoc): DonateWarning[] {
+  const { lastDonatedAt, bloodGroup } = user.doc;
+  const warnings: DonateWarning[] = [];
+  if (!isEligible(lastDonatedAt)) {
+    const next = nextEligibleDate(lastDonatedAt)!;
+    warnings.push({ code: "NOT_ELIGIBLE", message: `You donated recently. Doctors advise waiting until ${readableDateTime(next)}` });
+  }
+  if (bloodGroup && !CAN_RECEIVE_FROM[doc.bloodGroup].includes(bloodGroup)) {
+    warnings.push({
+      code: "NOT_COMPATIBLE",
+      message: `A ${doc.bloodGroup} patient usually needs ${CAN_RECEIVE_FROM[doc.bloodGroup].join(", ")}. Your group is ${bloodGroup}`,
+    });
+  }
+  return warnings;
+}
+
+// details page "Donate" button: the first donor moves it pending -> inprogress, as the brief says.
+// with more bags, more donors can still join while it is in progress ("1 of 2 donors confirmed")
 async function donate(user: AuthUser, id: ObjectId) {
   assertProfileComplete(user);
   const doc = await findOr404(id);
@@ -447,32 +455,35 @@ async function donate(user: AuthUser, id: ObjectId) {
   if (isDonorOf(user, doc)) throw new AppError(409, "You already confirmed for this request", "ALREADY_DONOR");
   const units = doc.unitsNeeded ?? 1;
   const donors = donorsOf(doc);
-  if (doc.status !== "pending" || donors.length >= units) {
+  const open = doc.status === "pending" || (doc.status === "inprogress" && donors.length < units);
+  if (!open || donors.length >= units) {
     throw new AppError(409, "Someone is already donating for this request", "NOT_PENDING");
   }
-  assertCanGive(user, doc);
+  const warnings = donateWarnings(user, doc);
 
   const now = new Date();
   const me: RequestDonor = { id: user.id, name: user.name, email: user.email, at: now };
   const all = [...donors, me];
-  const filled = all.length >= units;
+  const first = doc.status === "pending";
   // updatedAt in the filter: if someone else changed it in between, nothing is written
   const updated = await (await requestsCol()).findOneAndUpdate(
-    { _id: id, status: "pending", updatedAt: doc.updatedAt },
+    { _id: id, status: doc.status, updatedAt: doc.updatedAt },
     {
       $set: {
         donors: all,
         donor: { id: all[0].id, name: all[0].name, email: all[0].email },
+        status: "inprogress" as const,
         updatedAt: now,
-        ...(filled && { status: "inprogress" as const }),
       },
-      ...(filled && { $push: { statusHistory: { status: "inprogress" as const, at: now, by: user.id } } }),
+      ...(first && { $push: { statusHistory: { status: "inprogress" as const, at: now, by: user.id } } }),
     },
     { returnDocument: "after" },
   );
   if (!updated) {
     const fresh = await findOr404(id);
-    if (fresh.status !== "pending") throw new AppError(409, "Someone is already donating for this request", "NOT_PENDING");
+    if (donorsOf(fresh).length >= (fresh.unitsNeeded ?? 1) || !["pending", "inprogress"].includes(fresh.status)) {
+      throw new AppError(409, "Someone is already donating for this request", "NOT_PENDING");
+    }
     throw new AppError(409, "This request was just changed by someone else, reload and try again", "CONFLICT");
   }
   const progress = units > 1 ? ` (${all.length} of ${units} donors)` : "";
@@ -486,7 +497,7 @@ async function donate(user: AuthUser, id: ObjectId) {
     },
   ]);
   inBackground("donor coming email", () => emailDonorComing(updated, user.doc));
-  return shape(updated);
+  return { ...shape(updated), warnings };
 }
 
 const WITHDRAW_LABELS: Record<WithdrawReason, string> = {
@@ -505,7 +516,8 @@ async function withdraw(user: AuthUser, id: ObjectId, reason: WithdrawReason) {
   }
   const now = new Date();
   const left = donorsOf(doc).filter((d) => d.id !== user.id);
-  const reopen = doc.status === "inprogress";
+  // the last donor leaving opens it again, one of several leaving keeps it in progress
+  const reopen = doc.status === "inprogress" && left.length === 0;
   const updated = await (await requestsCol()).findOneAndUpdate(
     { _id: id, status: doc.status, updatedAt: doc.updatedAt },
     {
