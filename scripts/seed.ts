@@ -105,6 +105,8 @@ async function clearOldSeed(db: Db) {
     db.collection("account").deleteMany({ userId: { $in: ids } }),
     db.collection("session").deleteMany({ userId: { $in: ids } }),
     db.collection("donationRequests").deleteMany({ seed: true }),
+    // kept copies of seeded requests, and of anything a seeded user asked for
+    db.collection("requestArchive").deleteMany({ $or: [{ seed: true }, { requesterId: { $in: ids } }] }),
     db.collection("fundings").deleteMany({ seed: true }),
     db.collection("contactMessages").deleteMany({ seed: true }),
     db.collection("notifications").deleteMany({ $or: [{ seed: true }, { userId: { $in: ids } }] }),

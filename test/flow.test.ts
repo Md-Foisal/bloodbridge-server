@@ -270,6 +270,43 @@ describe("edit and delete in every status", () => {
   });
 });
 
+describe("kept donations in odd paths", () => {
+  test("reopened by staff and then deleted: the donor still opens it and keeps the certificate", async () => {
+    const owner = await api.as("donor");
+    const admin = await api.as("admin");
+    const donor = await api.as("donor");
+    const id = await api.addRequest(owner);
+    await donor.post(`/api/requests/${id}/donate`);
+    await owner.patch(`/api/requests/${id}/status`, { status: "done" });
+    await admin.patch(`/api/requests/${id}/status`, { status: "canceled" });
+    await admin.delete(`/api/requests/${id}`);
+
+    const page = await donor.get(`/api/requests/${id}`);
+    assert.deepEqual([page.status, page.body.data.deleted, page.body.data.status], [200, true, "done"]);
+    assert.equal((await donor.get(`/api/requests/${id}/certificate`)).status, 200);
+    assert.equal((await owner.get(`/api/requests/${id}`)).status, 404);
+  });
+
+  test("reopened and done again with another donor: both donors have a certificate", async () => {
+    const owner = await api.as("donor");
+    const volunteer = await api.as("volunteer");
+    const first = await api.as("donor", { name: "First Donor" });
+    const second = await api.as("donor", { name: "Second Donor" });
+    const id = await api.addRequest(owner);
+    await first.post(`/api/requests/${id}/donate`);
+    await owner.patch(`/api/requests/${id}/status`, { status: "done" });
+    await volunteer.patch(`/api/requests/${id}/status`, { status: "pending" });
+    await second.post(`/api/requests/${id}/donate`);
+    await owner.patch(`/api/requests/${id}/status`, { status: "done" });
+
+    const a = await first.get(`/api/requests/${id}/certificate`);
+    const b = await second.get(`/api/requests/${id}/certificate`);
+    assert.deepEqual([a.status, a.body.data.donorName, b.status, b.body.data.donorName], [200, "First Donor", 200, "Second Donor"]);
+    assert.equal((await first.get("/api/users/me")).body.data.donationsCount, 1);
+    assert.equal((await (await api.as("donor")).get(`/api/requests/${id}/certificate`)).status, 403);
+  });
+});
+
 describe("no time in the past", () => {
   test("today with a time that has gone is refused on create and edit", async () => {
     const { dhakaTime } = await import("../src/app/utils/dates.js");

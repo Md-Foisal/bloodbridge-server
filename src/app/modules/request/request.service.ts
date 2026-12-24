@@ -126,9 +126,10 @@ async function phonesOf(ids: string[]) {
 async function details(user: AuthUser, id: ObjectId) {
   const live = await (await requestsCol()).findOne({ _id: id });
   if (!live) {
-    // a deleted finished donation: only its donors can still open it, from their history
+    // a deleted finished donation (even one staff reopened before it was deleted):
+    // only its donors can still open it, from their history
     const kept = await archivedFor(user, id);
-    if (!kept?.deleted) throw new AppError(404, "Donation request not found", "NOT_FOUND");
+    if (!kept) throw new AppError(404, "Donation request not found", "NOT_FOUND");
     return { ...shape(kept.doc), deleted: true };
   }
   const doc = live;
@@ -630,8 +631,10 @@ async function card(id: ObjectId) {
 // what the donor's certificate shows, only for the donor of a finished donation
 async function certificate(user: AuthUser, id: ObjectId) {
   const live = await (await requestsCol()).findOne({ _id: id });
-  // deleted or moved out of done by staff: the kept copy still makes the certificate
-  const kept = live?.status === "done" ? null : await archivedFor(user, id);
+  // deleted, moved out of done by staff, or done again later with someone else:
+  // the kept copy of the donation this person gave still makes the certificate
+  const liveIsMine = live?.status === "done" && donorsOf(live).some((d) => d.id === user.id);
+  const kept = liveIsMine ? null : await archivedFor(user, id);
   const doc = kept?.doc ?? live;
   if (!doc) throw new AppError(404, "Donation request not found", "NOT_FOUND");
   const mine = donorsOf(doc).find((d) => d.id === user.id);
