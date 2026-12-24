@@ -141,6 +141,20 @@ describe("the requester confirms", () => {
     assert.equal((await (await api.as("donor")).get(`/api/requests/${id}`)).body.data.thankYouNote, undefined);
   });
 
+  test("the table's instant Done, then a thank-you from the details page, once", async () => {
+    const owner = await api.as("donor", { name: "Rina Owner" });
+    const donor = await api.as("donor");
+    const id = await api.addRequest(owner);
+    await donor.post(`/api/requests/${id}/donate`);
+    const done = await owner.patch(`/api/requests/${id}/status`, { status: "done" });
+    assert.deepEqual([done.body.data.confirmedByRequester, done.body.data.thankYouNote], [true, undefined]);
+    const r = await owner.post(`/api/requests/${id}/confirm`, { note: "Thank you for coming so fast" });
+    assert.deepEqual([r.status, r.body.data.thankYouNote], [200, "Thank you for coming so fast"]);
+    assert.equal(r.body.data.confirmedAt, done.body.data.confirmedAt, "the confirm time stays");
+    assert.equal((await notes(donor._id)).at(-1)!.type, "thank_you");
+    assert.equal((await owner.post(`/api/requests/${id}/confirm`, { note: "again" })).body.code, "ALREADY_CONFIRMED");
+  });
+
   test("done by a volunteer: the requester can still confirm and say thanks, once", async () => {
     const owner = await api.as("donor", { name: "Rina Owner" });
     const donor = await api.as("donor");
