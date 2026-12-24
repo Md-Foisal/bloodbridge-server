@@ -136,8 +136,9 @@ async function createUsers(db: Db) {
   for (const [i, { person, role, email, password }] of all.entries()) {
     const _id = new ObjectId();
     const { district, upazila } = place(person.district);
-    // demo accounts first, the rest joined over the last 6 months
-    const createdAt = i < 3 ? at(addDays(today, -200), 10) : at(addDays(today, -between(150, 195)), between(8, 22));
+    // demo accounts first (joined 16 months ago, so the demo donor has a long history),
+    // the rest joined over the last 6 months
+    const createdAt = i < 3 ? at(addDays(today, -480), 10) : at(addDays(today, -between(150, 195)), between(8, 22));
     userDocs.push({
       _id,
       name: person.name,
@@ -366,13 +367,26 @@ function giveDonationHistory(list: DonationRequestDoc[], users: SeedUser[]) {
     if (accepted) accepted.by = user._id.toHexString();
   };
 
+  // moves a finished request to another day, with every time in it
+  const moveTo = (r: DonationRequestDoc, date: string) => {
+    const shift = Date.parse(date) - Date.parse(r.donationDate);
+    const move = (d: Date) => new Date(d.getTime() + shift);
+    r.donationDate = date;
+    r.createdAt = move(r.createdAt);
+    r.updatedAt = move(r.updatedAt);
+    r.statusHistory = r.statusHistory.map((h) => ({ ...h, at: move(h.at) }));
+    if (r.confirmedAt) r.confirmedAt = move(r.confirmedAt);
+  };
+
   const notMine = (r: DonationRequestDoc) => !r.requesterId.equals(demoDonor._id);
   const done = list.filter((r) => r.status === "done" && notMine(r)).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
-  // newest, oldest and three in between: two different 90 day windows for the "Regular" badge
-  const n = done.length;
-  const demoDone = [...new Set([0, Math.floor(n / 4), Math.floor(n / 2), Math.floor((3 * n) / 4), n - 1])].map((i) => done[i]);
+  // five donations about 91 days apart, the latest 100 days ago: the demo donor can give
+  // again today, has every badge, and "Requests you can help" has rows on their home.
+  // taken from the oldest finished ones, so the recent ones on the map stay as they are
+  const demoDone = done.slice(-5).reverse();
   demoDone.forEach((r, i) => {
     setDonor(r, demoDonor);
+    moveTo(r, addDays(today, -(100 + i * 91)));
     if (i === 1 || i === 3) r.urgency = "critical";
   });
   const open = list.find((r) => r.status === "inprogress" && notMine(r));
@@ -422,6 +436,15 @@ function giveDonationHistory(list: DonationRequestDoc[], users: SeedUser[]) {
     const accepted = r.statusHistory.find((h) => h.status === "inprogress")?.at;
     r.donors = [...first.map((d) => ({ ...d, ...(accepted && { at: accepted }) })), ...more];
   };
+  // at least three open requests the demo donor can give to, one of them in their district
+  const suits = (r: DonationRequestDoc) => CAN_RECEIVE_FROM[r.bloodGroup].includes(demoDonor.person.bloodGroup);
+  const openForDemo = list.filter((r) => r.status === "pending" && notMine(r) && r.donor?.id !== demoDonor._id.toHexString());
+  const local = openForDemo.filter((r) => !suits(r) && r.recipientDistrict === demoDonor.person.district);
+  for (const r of [...local, ...openForDemo.filter((r) => !suits(r))]) {
+    if (openForDemo.filter(suits).length >= 3) break;
+    r.bloodGroup = demoDonor.person.bloodGroup;
+  }
+
   const inprogress = list.filter((r) => r.status === "inprogress");
   // the demo donor's own request: 1 of 2 donors so far
   fill(inprogress.find((r) => r.requesterId.equals(demoDonor._id)), 2, 0);
@@ -470,9 +493,9 @@ async function setLastDonations(db: Db, users: SeedUser[], requests: DonationReq
     const id = user._id.toHexString();
     if (!last.has(id) && i >= 3 && rnd() < 0.5) last.set(id, addDays(today, -between(10, 180)));
   }
-  // fallback in case the demo donor finished nothing: gave blood 40 days ago
+  // fallback in case the demo donor finished nothing: gave blood 100 days ago, so can give again
   const demo = users[2]._id.toHexString();
-  if (!last.has(demo)) last.set(demo, addDays(today, -40));
+  if (!last.has(demo)) last.set(demo, addDays(today, -100));
 
   await Promise.all(
     [...last].map(([id, date]) => db.collection("user").updateOne({ _id: new ObjectId(id) }, { $set: { lastDonatedAt: date } })),
