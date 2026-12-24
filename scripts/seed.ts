@@ -111,6 +111,7 @@ async function clearOldSeed(db: Db) {
     db.collection("fundings").deleteMany({ seed: true }),
     db.collection("contactMessages").deleteMany({ seed: true }),
     db.collection("notifications").deleteMany({ $or: [{ seed: true }, { userId: { $in: ids } }] }),
+    db.collection("stories").deleteMany({ $or: [{ seed: true }, { userId: { $in: ids } }] }),
   ]);
   return ids.length;
 }
@@ -326,6 +327,61 @@ function createRequests(users: SeedUser[]) {
   giveDonationHistory(list, users);
   addStepTimes(list);
   return list.map((r) => ({ ...r, seed: true }));
+}
+
+// the home page stories: written by seeded people, read live with their real numbers.
+// three published (one per tab), two waiting for the admin
+async function createStories(db: Db, users: SeedUser[], requests: DonationRequestDoc[]) {
+  const byKey = (key: string) => users.find((u) => u.email.split("@")[0] === key)!;
+  const donor = byKey("mostafizur.rahman");
+  const family = byKey("ayesha.siddiqua");
+  const volunteer = byKey("sourav.saha");
+  const helper = users[1]; // the demo volunteer
+  const newest = (list: DonationRequestDoc[]) => [...list].sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())[0];
+
+  // O- donor with his real finished donations (O- suits every request he gave to)
+  await db.collection("user").updateOne({ _id: donor._id }, { $set: { bloodGroup: "O-" } });
+  // a volunteer who closed some of the requests the demo volunteer used to follow up
+  await db.collection("user").updateOne({ _id: volunteer._id }, { $set: { role: "volunteer" } });
+  const followed = requests.filter(
+    (r) => ["done", "canceled"].includes(r.status) && r.statusHistory.at(-1)?.by === helper._id.toHexString() && !r.requesterId.equals(volunteer._id),
+  );
+  for (const r of followed.filter((_, i) => i % 2 === 0)) {
+    await db.collection("donationRequests").updateOne(
+      { _id: r._id },
+      { $set: { [`statusHistory.${r.statusHistory.length - 1}.by`]: volunteer._id.toHexString() } },
+    );
+  }
+  const familyRequest = newest(requests.filter((r) => r.requesterId.equals(family._id) && r.status === "done"));
+
+  // two waiting: a regular donor and someone whose request was done
+  const taken = new Set([donor, family, volunteer, ...users.slice(0, 3)].map((u) => u._id.toHexString()));
+  const regular = byKey("tanvir.hossain");
+  const otherDone = newest(requests.filter((r) => r.status === "done" && !taken.has(r.requesterId.toHexString()) && !r.requesterId.equals(regular._id)));
+
+  const day = (n: number) => new Date(Date.now() - n * DAY);
+  const story = (user: SeedUser, role: string, quote: string, status: string, daysAgo: number, requestId?: ObjectId) => ({
+    userId: user._id,
+    role,
+    quote,
+    status,
+    ...(requestId && { requestId }),
+    publishedAt: status === "published" ? day(daysAgo - 1) : null,
+    seed: true,
+    createdAt: day(daysAgo),
+    updatedAt: day(status === "published" ? daysAgo - 1 : daysAgo),
+  });
+  const docs = [
+    story(donor, "donor", "I used to wait for a blood drive at work. Now a request shows up when someone close by needs my group, and I can be at the hospital within the hour. Most times it takes less of my day than a haircut.", "published", 20),
+    story(family, "family", "We posted the request at night and expected to spend the next day on the phone. By morning two donors had confirmed, both from our side of town. I still have their names saved. They did not know us at all.", "published", 14, familyRequest?._id),
+    story(volunteer, "volunteer", "My part is small. I check new requests, call the family to confirm the details, and make sure the status is right. When a request moves to done, that one line is the best thing I read all week.", "published", 9),
+    story(regular, "donor", "The first time I was nervous about the needle. Now I check the open requests on Friday evenings and go when my group comes up. The staff at the hospital know me by name.", "pending", 2),
+    ...(otherDone
+      ? [story(users.find((u) => u._id.equals(otherDone.requesterId))!, "family", "My mother needed blood two days before her operation. A donor confirmed within a few hours and came early in the morning. We only met for five minutes, but our family will not forget it.", "pending", 1, otherDone._id)]
+      : []),
+  ];
+  await db.collection("stories").insertMany(docs);
+  return docs.length;
 }
 
 const THANKS = [
@@ -586,6 +642,7 @@ try {
   const withLastDonation = await setLastDonations(db, users, requests);
   const joinedRecently = await spreadJoins(db, users, requests);
   await db.collection("notifications").insertMany(createNotifications(users, requests));
+  const stories = await createStories(db, users, requests);
   await db.collection("fundings").insertMany(fundings);
   await db.collection("contactMessages").insertMany(
     contactMessages.map(({ handled, daysAgo, ...m }) => {
@@ -605,6 +662,7 @@ try {
 
   const count = (s: string) => requests.filter((r) => r.status === s).length;
   console.log(`database: ${config.dbName}`);
+  console.log(`stories: ${stories} (3 on the home page, 2 waiting for the admin)`);
   console.log(`users: ${users.length} (admin@${domain}, volunteer@${domain}, donor@${domain} + ${users.length - 3} donors)`);
   console.log(
     `requests: ${requests.length} (pending ${count("pending")}, inprogress ${count("inprogress")}, done ${count("done")}, canceled ${count("canceled")})`,

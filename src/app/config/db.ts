@@ -20,6 +20,8 @@ async function createIndexes(db: Db) {
       { unique: true, partialFilterExpression: { topic: "report" } },
     ),
     db.collection("notifications").createIndex({ userId: 1, createdAt: -1 }),
+    db.collection("stories").createIndex({ userId: 1 }, { unique: true }),
+    db.collection("stories").createIndex({ status: 1, publishedAt: -1 }),
   ]);
 }
 

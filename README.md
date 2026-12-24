@@ -41,6 +41,7 @@ The name comes from `SITE_NAME` in `.env` (see `src/app/config`), so it shows up
 - **Requester confirms**: marking a request done confirms the donation, with an optional thank-you note the donor sees in their history and on the certificate. Deleting a done request, or staff moving it out of done, keeps a copy in `requestArchive`: it leaves every list and count, but the donor's history, donation count and certificate keep it.
 - **Progress times**: each donor's confirm time, `doneAt`, `thankedAt` and `canceledAt` are saved when they happen, so the details page can show how far a request got. Older requests fall back to the status history.
 - **Report a request**: a logged-in user can report someone else's request once (asking for money, looks fake, already filled, other). It lands in the admin's messages inbox with the topic `report`.
+- **Stories**: the home page stories are written by users. A donor can write one after a finished donation, a family after one of their requests is done, and volunteers by role. An admin publishes or hides them, and the numbers in each (donations, the request, requests handled) are read live.
 - **Phone after a match**: an optional phone on the profile, shown only to the requester and the donors of the same request on its details page. Never in search, lists, cards or emails.
 - **Donate again reminder**: a daily Vercel cron emails donors whose 90 days ended, if they have emails on. With `CRON_SECRET` set, the same job also moves seeded demo requests forward before their date passes, so the demo always has open requests.
 - **No past times**: a request can't be created or moved to a date and time that has already gone (Dhaka time).
@@ -83,6 +84,10 @@ All routes start with `/api`. Lists come back as `{ data, meta: { page, limit, t
 | POST | `/requests/:id/donate` | logged in, active, complete profile, not the requester |
 | GET | `/requests/:id/certificate` (certificate data for a done donation) | the donor only |
 | POST | `/requests/:id/report` (reason and a short note, goes to the admin's messages) | logged in, not the requester |
+| GET | `/stories` (published home page stories, name, photo and numbers read live, no email or phone) | public |
+| GET | `/stories/me` (my story, and which kind I can write) | logged in |
+| POST | `/stories` (one per person, a new one replaces the old and waits for the admin again) | logged in, eligible |
+| GET | `/stories/admin`, PATCH / DELETE `/stories/:id` (publish, hide, delete) | admin |
 | GET | `/requests/:id/card` (share card: blood group, hospital, place, date, urgency, status, `datePassed`, `unitsNeeded`, `confirmedCount`; no names or contacts; canceled is a 404) | public (cached 60 s) |
 | GET | `/notifications?limit` | logged in (blocked too) |
 | PATCH | `/notifications/:id/read`, `/notifications/read-all` | owner (blocked too) |

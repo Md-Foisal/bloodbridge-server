@@ -9,6 +9,7 @@ import { GeoRoutes } from "../modules/geo/geo.route.js";
 import { NotificationRoutes } from "../modules/notification/notification.route.js";
 import { RequestRoutes } from "../modules/request/request.route.js";
 import { StatsRoutes } from "../modules/stats/stats.route.js";
+import { StoryRoutes } from "../modules/story/story.route.js";
 import { UserRoutes } from "../modules/user/user.route.js";
 
 const router = Router();
@@ -25,6 +26,7 @@ const moduleRoutes = [
   { path: "/chat", route: ChatRoutes },
   { path: "/notifications", route: NotificationRoutes },
   { path: "/cron", route: CronRoutes },
+  { path: "/stories", route: StoryRoutes },
 ];
 
 moduleRoutes.forEach(({ path, route }) => router.use(path, route));
