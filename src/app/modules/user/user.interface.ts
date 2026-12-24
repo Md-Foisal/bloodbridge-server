@@ -19,6 +19,7 @@ export interface UserDoc {
   lastDonatedAt?: string | null; // yyyy-mm-dd
   available?: boolean; // missing = true
   emailNearby?: boolean; // emails about nearby requests, missing = true
+  phone?: string | null; // only shown to the other side of a matched request
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -48,6 +49,7 @@ export interface PublicUser {
 }
 
 export interface Me extends PublicUser {
+  phone: string | null;
   donationsCount: number;
   requestsCreated: number;
   memberSince: Date | null;
@@ -66,6 +68,9 @@ export interface MyDonation {
   bloodGroup: string;
   urgency: "critical" | "urgent" | "normal";
   status: "inprogress" | "done";
+  unitsNeeded: number;
+  confirmedByRequester: boolean;
+  thankYouNote: string | null;
   acceptedAt: Date | null;
   completedAt: Date | null;
   requestCreatedAt: Date;

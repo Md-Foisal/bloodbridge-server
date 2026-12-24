@@ -41,6 +41,10 @@ export const config = {
       return env("SSLCOMMERZ_IS_LIVE") === "true" ? "https://securepay.sslcommerz.com" : "https://sandbox.sslcommerz.com";
     },
   },
+  // vercel cron sends it as a bearer token
+  get cronSecret() {
+    return env("CRON_SECRET");
+  },
   // match emails through gmail smtp; without both they are skipped
   smtp: {
     get user() {

@@ -29,3 +29,9 @@ export const CAN_RECEIVE_FROM: Record<BloodGroup, BloodGroup[]> = {
   "O+": ["O+", "O-"],
   "O-": ["O-"],
 };
+
+// "I can't make it": the short reasons a donor can pick
+export const WITHDRAW_REASONS = ["not_well", "cant_travel", "schedule", "other"] as const;
+export type WithdrawReason = (typeof WITHDRAW_REASONS)[number];
+
+export const MAX_UNITS = 4;

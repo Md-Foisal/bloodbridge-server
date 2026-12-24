@@ -5,6 +5,6 @@ import { donorSearchSchema } from "./donor.validation.js";
 
 export const donorController = {
   async search(req: Request, res: Response) {
-    res.json({ data: await donorService.search(parse(donorSearchSchema, req.query)) });
+    res.json(await donorService.search(parse(donorSearchSchema, req.query)));
   },
 };

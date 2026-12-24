@@ -2,15 +2,32 @@ import { ObjectId, type Filter } from "mongodb";
 import { requestsCol, usersCol } from "../../config/collections.js";
 import type { AuthUser } from "../../middlewares/auth.js";
 import { AppError } from "../../utils/AppError.js";
-import { REQUEST_STATUSES, URGENCIES, type RequestStatus, type Urgency } from "../../utils/constants.js";
-import { addDays, dhakaDate, dhakaDayStart, dhakaTime, readableDateTime, stillAheadFilter } from "../../utils/dates.js";
+import {
+  CAN_RECEIVE_FROM,
+  REQUEST_STATUSES,
+  URGENCIES,
+  type RequestStatus,
+  type Urgency,
+  type WithdrawReason,
+} from "../../utils/constants.js";
+import {
+  addDays,
+  dhakaDate,
+  dhakaDayStart,
+  dhakaTime,
+  isEligible,
+  nextEligibleDate,
+  readableDateTime,
+  stillAheadFilter,
+} from "../../utils/dates.js";
 import { inBackground } from "../../utils/mailer.js";
 import { isProfileComplete } from "../user/user.utils.js";
-import { emailDonorComing, emailNearbyDonors } from "./request.emails.js";
+import { emailAboutRequest, emailDonorComing, emailNearbyDonors } from "./request.emails.js";
+import { donorsOf } from "./request.utils.js";
 import { escapeRegex, paged, skipFor, type PageQuery } from "../../utils/pagination.js";
 import { geoService } from "../geo/geo.service.js";
 import { notificationService } from "../notification/notification.service.js";
-import type { DonationRequestDoc } from "./request.interface.js";
+import type { DonationRequestDoc, RequestDonor } from "./request.interface.js";
 import type { CreateRequestInput, PendingSort, UpdateRequestInput } from "./request.validation.js";
 
 const newestFirst = { createdAt: -1 as const, _id: -1 as const };
@@ -35,7 +52,14 @@ const isDatePassed = (doc: Pick<DonationRequestDoc, "status" | "donationDate" | 
   return doc.donationDate < today || (doc.donationDate === today && Boolean(doc.donationTime) && doc.donationTime <= dhakaTime());
 };
 
-const shape = <T extends DonationRequestDoc>(doc: T) => ({ ...doc, urgency: doc.urgency ?? "normal", datePassed: isDatePassed(doc) });
+const shape = <T extends DonationRequestDoc>(doc: T) => ({
+  ...doc,
+  urgency: doc.urgency ?? "normal",
+  datePassed: isDatePassed(doc),
+  unitsNeeded: doc.unitsNeeded ?? 1,
+  donors: donorsOf(doc),
+  confirmedCount: donorsOf(doc).length,
+});
 
 // "normal" also matches the old requests that have no urgency saved
 const urgencyMatch = (urgency?: Urgency): Filter<DonationRequestDoc> =>
@@ -65,14 +89,48 @@ async function findOr404(id: ObjectId) {
 
 const isOwner = (user: AuthUser, doc: DonationRequestDoc) => doc.requesterId.equals(user._id);
 
-// details page: everyone logged in sees what was filled in when it was created, but the donor's
-// name and email only go to the requester, that donor, volunteers and admins
+const isDonorOf = (user: AuthUser, doc: DonationRequestDoc) => donorsOf(doc).some((d) => d.id === user.id);
+
+// phone numbers by user id, for the two sides of a match only
+async function phonesOf(ids: string[]) {
+  const valid = ids.filter((id) => ObjectId.isValid(id)).map((id) => new ObjectId(id));
+  if (!valid.length) return new Map<string, string>();
+  const rows = await (await usersCol()).find({ _id: { $in: valid }, phone: { $type: "string", $ne: "" } }, { projection: { phone: 1 } }).toArray();
+  return new Map(rows.map((r) => [r._id.toHexString(), r.phone as string]));
+}
+
+// details page: everyone logged in sees what was filled in when it was created, but the donors'
+// names and emails only go to the requester, the donors, volunteers and admins.
+// phones are stricter: the requester sees the donors' phones, a donor sees the requester's
 async function details(user: AuthUser, id: ObjectId) {
   const doc = await findOr404(id);
-  const mayKnowDonor = isOwner(user, doc) || doc.donor?.id === user.id || user.role === "admin" || user.role === "volunteer";
-  if (mayKnowDonor) return shape(doc);
-  const { donor: _hidden, ...rest } = shape(doc);
-  return rest;
+  const owner = isOwner(user, doc);
+  const donor = isDonorOf(user, doc);
+  const mayKnowDonor = owner || donor || user.role === "admin" || user.role === "volunteer";
+  const shaped = shape(doc);
+  if (!mayKnowDonor) {
+    const { donor: _d, donors: _all, withdrawals: _w, thankYouNote: _n, ...rest } = shaped;
+    return rest;
+  }
+  if (owner && shaped.donors.length) {
+    const phones = await phonesOf(shaped.donors.map((d) => d.id));
+    return { ...shaped, donors: shaped.donors.map((d) => ({ ...d, phone: phones.get(d.id) ?? null })) };
+  }
+  if (donor) {
+    const phones = await phonesOf([doc.requesterId.toHexString()]);
+    return { ...shaped, requesterPhone: phones.get(doc.requesterId.toHexString()) ?? null };
+  }
+  return shaped;
+}
+
+// tells donors who were counting on this request, in the app and (if mail is set up) by email
+async function tellDonors(donors: RequestDonor[], actor: AuthUser, doc: DonationRequestDoc, type: "donor_released" | "request_changed", title: string, body: string) {
+  const people = donors.filter((d) => d.id !== actor.id);
+  if (!people.length) return;
+  await notificationService.notify(
+    people.filter((d) => ObjectId.isValid(d.id)).map((d) => ({ userId: new ObjectId(d.id), type, title, body, link: `/donation-requests/${doc._id}` })),
+  );
+  inBackground("donor update email", () => emailAboutRequest(people.map((d) => d.email), doc, title, body));
 }
 
 function assertOwnerOrAdmin(user: AuthUser, doc: DonationRequestDoc, action: string) {
@@ -232,6 +290,12 @@ function all(
 async function update(user: AuthUser, id: ObjectId, input: UpdateRequestInput) {
   const doc = await findOr404(id);
   assertOwnerOrAdmin(user, doc, "edit");
+  if (doc.status === "done" || doc.status === "canceled") {
+    throw new AppError(409, `A ${doc.status} request can't be edited any more`, "REQUEST_CLOSED");
+  }
+  if (input.unitsNeeded !== undefined && input.unitsNeeded < donorsOf(doc).length) {
+    throw new AppError(409, `${donorsOf(doc).length} donors have already confirmed, so it can't be fewer bags`, "UNITS_TOO_LOW");
+  }
 
   const { recipientDistrictId, recipientUpazilaId, ...rest } = input;
   if (rest.donationDate && rest.donationDate !== doc.donationDate && rest.donationDate < dhakaDate()) {
@@ -243,13 +307,34 @@ async function update(user: AuthUser, id: ObjectId, input: UpdateRequestInput) {
   }
   const updated = await (await requestsCol()).findOneAndUpdate({ _id: id }, { $set: set }, { returnDocument: "after" });
   if (!updated) throw new AppError(404, "Donation request not found", "NOT_FOUND");
+
+  // donors who already said yes need to know when the time or place moves
+  const moved =
+    updated.donationDate !== doc.donationDate ||
+    updated.donationTime !== doc.donationTime ||
+    updated.hospitalName !== doc.hospitalName ||
+    updated.recipientUpazilaId !== doc.recipientUpazilaId;
+  if (moved && donorsOf(updated).length) {
+    await tellDonors(
+      donorsOf(updated),
+      user,
+      updated,
+      "request_changed",
+      "The donation details changed",
+      `The ${updated.bloodGroup} donation for ${updated.recipientName} is now at ${updated.hospitalName}, ${readableDateTime(updated.donationDate, updated.donationTime)}.`,
+    );
+  }
   return shape(updated);
 }
 
 async function remove(user: AuthUser, id: ObjectId) {
   const doc = await findOr404(id);
   assertOwnerOrAdmin(user, doc, "delete");
+  if (doc.status === "done") throw new AppError(409, "Finished donations stay in the donor's history", "DONE_STAYS");
   await (await requestsCol()).deleteOne({ _id: id });
+  if (doc.status !== "canceled" && donorsOf(doc).length) {
+    await tellDonors(donorsOf(doc), user, doc, "donor_released", "A request you were donating for was removed", `The ${doc.bloodGroup} request for ${doc.recipientName} on ${readableDateTime(doc.donationDate, doc.donationTime)} was deleted. You don't need to go.`);
+  }
 }
 
 // a finished donation moves the donor's last donation date forward (never back, never into the future)
@@ -264,7 +349,7 @@ async function recordDonation(donorId: string, donationDate: string) {
 
 // requester and donor hear about it, but not the person who clicked
 async function notifyClosed(actor: AuthUser, doc: DonationRequestDoc, status: "done" | "canceled") {
-  const people = new Set([doc.requesterId.toHexString(), doc.donor?.id].filter((id): id is string => !!id));
+  const people = new Set([doc.requesterId.toHexString(), ...donorsOf(doc).map((d) => d.id)]);
   people.delete(actor.id);
   const what = `the ${doc.bloodGroup} donation for ${doc.recipientName} at ${doc.hospitalName}`;
   await notificationService.notify(
@@ -280,18 +365,21 @@ async function notifyClosed(actor: AuthUser, doc: DonationRequestDoc, status: "d
 
 /**
  * - volunteer and admin: can set any status (they manage every request)
- * - the requester: only inprogress -> done or canceled (the two buttons on their table)
+ * - the requester: inprogress -> done or canceled (the two buttons on their table),
+ *   or back to pending when the donor didn't come
  * - anyone else: 403
+ * the requester marking it done also confirms it happened, with an optional thank-you note
  */
-async function changeStatus(user: AuthUser, id: ObjectId, status: RequestStatus) {
+async function changeStatus(user: AuthUser, id: ObjectId, status: RequestStatus, note?: string) {
   const doc = await findOr404(id);
   const manager = user.role === "admin" || user.role === "volunteer";
+  const owner = isOwner(user, doc);
 
   if (!manager) {
-    if (!isOwner(user, doc)) {
+    if (!owner) {
       throw new AppError(403, "Only the requester, a volunteer or an admin can change this status", "NOT_OWNER");
     }
-    if (doc.status !== "inprogress" || (status !== "done" && status !== "canceled")) {
+    if (doc.status !== "inprogress" || !["done", "canceled", "pending"].includes(status)) {
       throw new AppError(409, "A request can only be marked done or canceled while it is in progress", "BAD_TRANSITION");
     }
   }
@@ -301,52 +389,174 @@ async function changeStatus(user: AuthUser, id: ObjectId, status: RequestStatus)
   }
 
   const now = new Date();
+  const confirm = status === "done" && owner;
   const update = {
-    $set: { status, updatedAt: now },
+    $set: {
+      status,
+      updatedAt: now,
+      ...(confirm && { confirmedByRequester: true, confirmedAt: now, ...(note && { thankYouNote: note }) }),
+    },
     $push: { statusHistory: { status, at: now, by: user.id } },
     // back to pending means nobody is coming any more
-    ...(status === "pending" && { $unset: { donor: "" as const } }),
+    ...(status === "pending" && { $unset: { donor: "" as const, donors: "" as const } }),
   };
   // the status in the filter stops two people changing it at the same moment
   const updated = await (await requestsCol()).findOneAndUpdate({ _id: id, status: doc.status }, update, {
     returnDocument: "after",
   });
   if (!updated) throw new AppError(409, "This request was just changed by someone else, reload and try again", "CONFLICT");
-  if (status === "done" && updated.donor) await recordDonation(updated.donor.id, updated.donationDate);
+  if (status === "done") for (const d of donorsOf(updated)) await recordDonation(d.id, updated.donationDate);
   if (status === "done" || status === "canceled") await notifyClosed(user, updated, status);
+  if (status === "pending" && donorsOf(doc).length) {
+    await tellDonors(
+      donorsOf(doc),
+      user,
+      doc,
+      "donor_released",
+      "You're no longer needed for this request",
+      `The ${doc.bloodGroup} request for ${doc.recipientName} is looking for a donor again, so you don't need to go. Thank you for offering.`,
+    );
+  }
   return shape(updated);
 }
 
-// details page "Donate" button: pending -> inprogress with the logged in user as donor
+// can this person give to this patient: rested 90 days and a suitable blood group
+function assertCanGive(user: AuthUser, doc: DonationRequestDoc) {
+  const { lastDonatedAt, bloodGroup } = user.doc;
+  if (!isEligible(lastDonatedAt)) {
+    const next = nextEligibleDate(lastDonatedAt)!;
+    throw new AppError(400, `You donated recently. You can give blood again from ${readableDateTime(next)}`, "NOT_ELIGIBLE");
+  }
+  if (!bloodGroup || !CAN_RECEIVE_FROM[doc.bloodGroup].includes(bloodGroup)) {
+    throw new AppError(
+      400,
+      `A ${doc.bloodGroup} patient can't take ${bloodGroup} blood. Suitable groups: ${CAN_RECEIVE_FROM[doc.bloodGroup].join(", ")}`,
+      "NOT_COMPATIBLE",
+    );
+  }
+}
+
+// details page "Donate" button. one bag (the usual case): pending -> inprogress with this donor.
+// more bags: each donor is added and it moves to inprogress once enough have said yes
 async function donate(user: AuthUser, id: ObjectId) {
   assertProfileComplete(user);
   const doc = await findOr404(id);
   if (isOwner(user, doc)) {
     throw new AppError(403, "You can't donate to your own request", "OWN_REQUEST");
   }
-  if (doc.status !== "pending") {
+  if (isDonorOf(user, doc)) throw new AppError(409, "You already confirmed for this request", "ALREADY_DONOR");
+  const units = doc.unitsNeeded ?? 1;
+  const donors = donorsOf(doc);
+  if (doc.status !== "pending" || donors.length >= units) {
     throw new AppError(409, "Someone is already donating for this request", "NOT_PENDING");
   }
+  assertCanGive(user, doc);
+
   const now = new Date();
+  const me: RequestDonor = { id: user.id, name: user.name, email: user.email, at: now };
+  const all = [...donors, me];
+  const filled = all.length >= units;
+  // updatedAt in the filter: if someone else changed it in between, nothing is written
   const updated = await (await requestsCol()).findOneAndUpdate(
-    { _id: id, status: "pending" },
+    { _id: id, status: "pending", updatedAt: doc.updatedAt },
     {
-      $set: { status: "inprogress", donor: { id: user.id, name: user.name, email: user.email }, updatedAt: now },
-      $push: { statusHistory: { status: "inprogress", at: now, by: user.id } },
+      $set: {
+        donors: all,
+        donor: { id: all[0].id, name: all[0].name, email: all[0].email },
+        updatedAt: now,
+        ...(filled && { status: "inprogress" as const }),
+      },
+      ...(filled && { $push: { statusHistory: { status: "inprogress" as const, at: now, by: user.id } } }),
     },
     { returnDocument: "after" },
   );
-  if (!updated) throw new AppError(409, "Someone is already donating for this request", "NOT_PENDING");
+  if (!updated) {
+    const fresh = await findOr404(id);
+    if (fresh.status !== "pending") throw new AppError(409, "Someone is already donating for this request", "NOT_PENDING");
+    throw new AppError(409, "This request was just changed by someone else, reload and try again", "CONFLICT");
+  }
+  const progress = units > 1 ? ` (${all.length} of ${units} donors)` : "";
   await notificationService.notify([
     {
       userId: updated.requesterId,
       type: "donation_offer",
       title: "A donor is coming",
-      body: `${user.name} will donate ${updated.bloodGroup} blood for ${updated.recipientName} on ${readableDateTime(updated.donationDate, updated.donationTime)}.`,
+      body: `${user.name} will donate ${updated.bloodGroup} blood for ${updated.recipientName} on ${readableDateTime(updated.donationDate, updated.donationTime)}${progress}.`,
       link: `/donation-requests/${updated._id}`,
     },
   ]);
   inBackground("donor coming email", () => emailDonorComing(updated, user.doc));
+  return shape(updated);
+}
+
+const WITHDRAW_LABELS: Record<WithdrawReason, string> = {
+  not_well: "isn't feeling well",
+  cant_travel: "can't travel there",
+  schedule: "has a clash in their schedule",
+  other: "can't make it",
+};
+
+// "I can't make it": the donor steps back, the request looks for a donor again
+async function withdraw(user: AuthUser, id: ObjectId, reason: WithdrawReason) {
+  const doc = await findOr404(id);
+  if (!isDonorOf(user, doc)) throw new AppError(403, "Only a donor of this request can step back", "NOT_DONOR");
+  if (doc.status !== "pending" && doc.status !== "inprogress") {
+    throw new AppError(409, `This request is already ${doc.status}`, "REQUEST_CLOSED");
+  }
+  const now = new Date();
+  const left = donorsOf(doc).filter((d) => d.id !== user.id);
+  const reopen = doc.status === "inprogress";
+  const updated = await (await requestsCol()).findOneAndUpdate(
+    { _id: id, status: doc.status, updatedAt: doc.updatedAt },
+    {
+      $set: {
+        donors: left,
+        updatedAt: now,
+        ...(left.length && { donor: { id: left[0].id, name: left[0].name, email: left[0].email } }),
+        ...(reopen && { status: "pending" as const }),
+      },
+      ...(!left.length && { $unset: { donor: "" as const } }),
+      $push: {
+        withdrawals: { donorId: user.id, name: user.name, reason, at: now },
+        ...(reopen && { statusHistory: { status: "pending" as const, at: now, by: user.id } }),
+      },
+    },
+    { returnDocument: "after" },
+  );
+  if (!updated) throw new AppError(409, "This request was just changed by someone else, reload and try again", "CONFLICT");
+
+  const body = `${user.name} ${WITHDRAW_LABELS[reason]}, so they can't donate for ${doc.recipientName}. The request is open for another donor.`;
+  await notificationService.notify([
+    { userId: doc.requesterId, type: "donor_withdrew", title: "A donor can't make it", body, link: `/donation-requests/${doc._id}` },
+  ]);
+  inBackground("donor withdrew email", () => emailAboutRequest([doc.requesterEmail], updated, "A donor can't make it", body));
+  return shape(updated);
+}
+
+// the requester says thank you after someone else marked it done (or adds the note later)
+async function confirm(user: AuthUser, id: ObjectId, note?: string) {
+  const doc = await findOr404(id);
+  if (!isOwner(user, doc)) throw new AppError(403, "Only the requester can confirm the donation", "NOT_OWNER");
+  if (doc.status !== "done") throw new AppError(409, "Mark the request done first", "NOT_DONE");
+  if (doc.confirmedByRequester && doc.thankYouNote) throw new AppError(409, "You already confirmed this donation", "ALREADY_CONFIRMED");
+  const now = new Date();
+  const updated = await (await requestsCol()).findOneAndUpdate(
+    { _id: id },
+    { $set: { confirmedByRequester: true, confirmedAt: doc.confirmedAt ?? now, updatedAt: now, ...(note && { thankYouNote: note }) } },
+    { returnDocument: "after" },
+  );
+  if (!updated) throw new AppError(404, "Donation request not found", "NOT_FOUND");
+  if (note) {
+    await notificationService.notify(
+      donorsOf(doc).map((d) => ({
+        userId: d.id,
+        type: "thank_you" as const,
+        title: `${user.name} thanked you`,
+        body: note,
+        link: "/dashboard/profile",
+      })),
+    );
+  }
   return shape(updated);
 }
 
@@ -372,14 +582,15 @@ async function card(id: ObjectId) {
 // what the donor's certificate shows, only for the donor of a finished donation
 async function certificate(user: AuthUser, id: ObjectId) {
   const doc = await findOr404(id);
-  if (doc.donor?.id !== user.id) throw new AppError(403, "Only the donor can get this certificate", "NOT_DONOR");
+  const mine = donorsOf(doc).find((d) => d.id === user.id);
+  if (!mine) throw new AppError(403, "Only the donor can get this certificate", "NOT_DONOR");
   if (doc.status !== "done") throw new AppError(409, "The certificate is ready once the donation is marked done", "NOT_DONE");
   const completedAt = doc.statusHistory.filter((h) => h.status === "done").at(-1)?.at ?? doc.updatedAt;
   const hex = doc._id!.toHexString();
   return {
     certificateNo: `BB-${doc.donationDate.replaceAll("-", "")}-${hex.slice(-6).toUpperCase()}`,
     requestId: hex,
-    donorName: doc.donor.name,
+    donorName: mine.name,
     bloodGroup: doc.bloodGroup,
     donationDate: doc.donationDate,
     hospitalName: doc.hospitalName,
@@ -387,6 +598,7 @@ async function certificate(user: AuthUser, id: ObjectId) {
     upazila: doc.recipientUpazila,
     recipientFirstName: doc.recipientName.split(" ")[0],
     completedAt,
+    confirmedByRequester: doc.confirmedByRequester === true,
   };
 }
 
@@ -403,6 +615,8 @@ export const requestService = {
   remove,
   changeStatus,
   donate,
+  withdraw,
+  confirm,
   certificate,
   card,
 };

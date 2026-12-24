@@ -36,6 +36,11 @@ The name comes from `SITE_NAME` in `.env` (see `src/app/config`), so it shows up
 - **Social sign-ups**: an account made with Google or Facebook starts without a blood group, district and upazila. `profileComplete` on `/users/me` tells the site to ask for them, and until then the account is left out of donor search, the map and match emails, and can't post a request or donate.
 - **Past dates**: a pending request whose date and time have passed drops out of the public list, the map and the stats. The requester still sees it in their own list with `datePassed: true`, so they can move the date.
 - **Donation certificate**: the donor of a done request gets the data for a certificate (certificate number, name, blood group, date, hospital and place). Nobody else can read it.
+- **Safer donating**: Donate is refused with a clear message when the donor's 90 days aren't over or their blood group doesn't suit the patient. A donor can step back with "I can't make it" and a short reason, and the request opens again. Donors hear when a request they said yes to goes back to pending, moves or is deleted.
+- **More than one bag**: a request can need 1 to 4 bags (`unitsNeeded`). Donors add up in `donors[]` until it is covered, then it moves to in progress. With one bag it works exactly like before, and `donor` is always the first donor.
+- **Requester confirms**: marking a request done confirms the donation, with an optional thank-you note the donor sees in their history and on the certificate. Done requests stay (they can't be deleted), and closed ones can't be edited.
+- **Phone after a match**: an optional phone on the profile, shown only to the requester and the donors of the same request on its details page. Never in search, lists, cards or emails.
+- **Donate again reminder**: a daily Vercel cron emails donors whose 90 days ended, if they have emails on.
 - **Privacy**: the public list of open requests only sends the card fields. On a request's details page the donor's name and email are shown only to the requester, the donor, volunteers and admins.
 - Validation with zod on every input, the same error shape everywhere, rate limits on chat, contact and checkout, security headers, CORS only for the site.
 
@@ -48,7 +53,7 @@ All routes start with `/api`. Lists come back as `{ data, meta: { page, limit, t
 | GET | `/geo/districts` | public |
 | GET | `/geo/upazilas?districtId=` | public |
 | GET | `/requests/pending?page&limit&bloodGroup&districtId&urgency&sort` (sort: urgent, soonest, newest; `meta.counts` has open/critical/urgent). Only requests whose date is still ahead, and only the card fields: no requester name/email, address or message | public |
-| GET | `/donors/search?bloodGroup&districtId&upazilaId` | public |
+| GET | `/donors/search?bloodGroup&districtId&upazilaId&includeCompatible&page&limit` (exact group first, then compatible ones with `match: "compatible"`) | public |
 | GET | `/stats/public` | public |
 | GET | `/stats/need` | public (cached 60 s) |
 | GET | `/stats/activity?limit` | public (cached 60 s) |
@@ -65,9 +70,12 @@ All routes start with `/api`. Lists come back as `{ data, meta: { page, limit, t
 | POST | `/requests` | logged in, active |
 | GET | `/requests/mine?status&urgency&page&limit` (`meta.counts`: all and per status, ignores the status and urgency filters) | logged in |
 | GET | `/requests/mine/recent` | logged in |
-| GET | `/requests/:id` | logged in |
-| PATCH / DELETE | `/requests/:id` | requester or admin |
-| PATCH | `/requests/:id/status` | requester (inprogress → done/canceled), volunteer, admin |
+| GET | `/requests/:id` (phones only between the requester and the donors) | logged in |
+| PATCH / DELETE | `/requests/:id` (not once done or canceled; a done request can't be deleted) | requester or admin |
+| PATCH | `/requests/:id/status` (`note`: the requester's thank-you when marking done) | requester (inprogress → done/canceled/pending), volunteer, admin |
+| POST | `/requests/:id/withdraw` (`reason`: not_well, cant_travel, schedule, other) | a donor of the request |
+| POST | `/requests/:id/confirm` (`note`, after someone else marked it done) | requester |
+| GET | `/cron/donate-again` (daily "you can donate again" email) | Vercel cron (`CRON_SECRET`) |
 | POST | `/requests/:id/donate` | logged in, active, complete profile, not the requester |
 | GET | `/requests/:id/certificate` (certificate data for a done donation) | the donor only |
 | GET | `/requests/:id/card` (share card: blood group, hospital, place, date, urgency, status, `datePassed`; no names or contacts; canceled is a 404) | public (cached 60 s) |
@@ -134,7 +142,7 @@ npm run dev               # http://localhost:5000
 - `npm run seed` fills the database with demo users, requests, fundings and notifications
 - `npm run make-admin -- someone@mail.com` makes an existing account admin
 
-For the match emails add `SMTP_USER` (the Gmail address) and `SMTP_PASS` (a Gmail App Password, not the normal password); without them they are skipped. Gmail allows about 500 emails a day, and each request emails at most 20 people.
+For the daily reminder add `CRON_SECRET` (Vercel sends it to the cron route). For the match emails add `SMTP_USER` (the Gmail address) and `SMTP_PASS` (a Gmail App Password, not the normal password); without them they are skipped. Gmail allows about 500 emails a day, and each request emails at most 20 people.
 
 Missing keys don't crash the server: the routes that need them answer with a clear 503 until they are set.
 

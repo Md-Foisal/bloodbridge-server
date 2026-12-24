@@ -72,3 +72,16 @@ export async function emailDonorComing(request: DonationRequestDoc, donor: Pick<
     },
   ]);
 }
+
+// a short plain note to a few people about one request (dropped donors, a donor who can't make it)
+export async function emailAboutRequest(to: string[], request: DonationRequestDoc, subject: string, line: string) {
+  const people = [...new Set(to.filter(Boolean))];
+  return sendEmails(
+    people.map((email) => ({
+      to: email,
+      subject,
+      text: `${line}\n\nOpen the request: ${link(request._id)}`,
+      html: `<p>${escapeHtml(line)}</p>\n<p><a href="${link(request._id)}">Open the request</a></p>`,
+    })),
+  );
+}

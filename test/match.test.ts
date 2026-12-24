@@ -207,6 +207,7 @@ describe("donation certificate", () => {
       upazila: "Dhamrai",
       recipientFirstName: "Rahima",
       completedAt: doneAt.toISOString(),
+      confirmedByRequester: false,
     });
     assert.equal((await owner.get(`/api/requests/${id}/certificate`)).status, 403);
     assert.equal((await other.get(`/api/requests/${id}/certificate`)).status, 403);

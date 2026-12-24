@@ -11,4 +11,5 @@ export interface PublicDonor {
   eligible: boolean;
   available: boolean;
   nextEligibleAt: string | null;
+  match: "exact" | "compatible"; // compatible only shows up with includeCompatible
 }

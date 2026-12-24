@@ -2,7 +2,7 @@ import { Router } from "express";
 import { auth } from "../../middlewares/auth.js";
 import { validateRequest } from "../../middlewares/validateRequest.js";
 import { requestController } from "./request.controller.js";
-import { createRequestSchema, statusSchema, updateRequestSchema } from "./request.validation.js";
+import { confirmSchema, createRequestSchema, statusSchema, updateRequestSchema, withdrawSchema } from "./request.validation.js";
 
 const router = Router();
 
@@ -20,6 +20,8 @@ router.patch("/:id", auth(), validateRequest(updateRequestSchema), requestContro
 router.delete("/:id", auth(), requestController.remove);
 router.patch("/:id/status", auth(), validateRequest(statusSchema), requestController.changeStatus);
 router.post("/:id/donate", auth(), requestController.donate);
+router.post("/:id/withdraw", auth(), validateRequest(withdrawSchema), requestController.withdraw);
+router.post("/:id/confirm", auth(), validateRequest(confirmSchema), requestController.confirm);
 router.get("/:id/certificate", auth(), requestController.certificate);
 router.get("/:id/card", requestController.card);
 

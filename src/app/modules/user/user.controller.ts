@@ -6,6 +6,7 @@ import { toPublicUser } from "./user.utils.js";
 
 const toMe = async (doc: UserDoc): Promise<Me> => ({
   ...toPublicUser(doc),
+  phone: doc.phone ?? null,
   ...(await userService.counts(doc)),
   memberSince: doc.createdAt ?? null,
 });

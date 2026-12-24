@@ -1,3 +1,9 @@
 {
-  "framework": "express"
+  "framework": "express",
+  "crons": [
+    {
+      "path": "/api/cron/donate-again",
+      "schedule": "0 3 * * *"
+    }
+  ]
 }

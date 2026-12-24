@@ -221,8 +221,10 @@ describe("status changes", () => {
     const cancelId = await api.addRequest(owner, { status: "inprogress" });
     assert.equal((await owner.patch(`/api/requests/${cancelId}/status`, { status: "canceled" })).body.data.status, "canceled");
 
+    // the donor didn't come: the requester can open it again
     const backId = await api.addRequest(owner, { status: "inprogress" });
-    assert.equal((await owner.patch(`/api/requests/${backId}/status`, { status: "pending" })).status, 409);
+    assert.equal((await owner.patch(`/api/requests/${backId}/status`, { status: "pending" })).body.data.status, "pending");
+    assert.equal((await owner.patch(`/api/requests/${backId}/status`, { status: "inprogress" })).status, 409);
   });
 
   test("another donor can't change someone else's status", async () => {

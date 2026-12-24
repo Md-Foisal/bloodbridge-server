@@ -2,6 +2,7 @@ import { Router } from "express";
 import { AdminRoutes } from "../modules/admin/admin.route.js";
 import { ChatRoutes } from "../modules/chat/chat.route.js";
 import { ContactRoutes } from "../modules/contact/contact.route.js";
+import { CronRoutes } from "../modules/cron/cron.route.js";
 import { DonorRoutes } from "../modules/donor/donor.route.js";
 import { FundingRoutes } from "../modules/funding/funding.route.js";
 import { GeoRoutes } from "../modules/geo/geo.route.js";
@@ -23,6 +24,7 @@ const moduleRoutes = [
   { path: "/contact", route: ContactRoutes },
   { path: "/chat", route: ChatRoutes },
   { path: "/notifications", route: NotificationRoutes },
+  { path: "/cron", route: CronRoutes },
 ];
 
 moduleRoutes.forEach(({ path, route }) => router.use(path, route));

@@ -1,0 +1,275 @@
+import assert from "node:assert/strict";
+import { after, before, beforeEach, describe, test } from "node:test";
+import type { ObjectId } from "mongodb";
+import { addDays, dhakaDate } from "../src/app/utils/dates.js";
+import { mailTransport } from "../src/app/utils/mailer.js";
+import { newRequest, startApi, type Api } from "./setup.js";
+
+let api: Api;
+const realSend = mailTransport.send;
+before(async () => {
+  api = await startApi();
+});
+after(() => api.stop());
+beforeEach(async () => {
+  delete process.env.SMTP_USER;
+  delete process.env.SMTP_PASS;
+  delete process.env.CRON_SECRET;
+  mailTransport.send = realSend;
+  await api.users.deleteMany({});
+  await api.requests.deleteMany({});
+  await api.db.collection("notifications").deleteMany({});
+});
+
+const notes = (userId: ObjectId) =>
+  api.db.collection<{ userId: ObjectId; type: string; title: string; body: string }>("notifications").find({ userId }).sort({ _id: 1 }).toArray();
+
+describe("donate checks", () => {
+  test("a resting donor or an unsuitable group gets a clear 400, a second confirm a 409", async () => {
+    const owner = await api.as("donor");
+    const id = await api.addRequest(owner, { bloodGroup: "O+" });
+
+    const resting = await api.as("donor", { bloodGroup: "O+", lastDonatedAt: addDays(dhakaDate(), -30) });
+    const r1 = await resting.post(`/api/requests/${id}/donate`);
+    assert.deepEqual([r1.status, r1.body.code], [400, "NOT_ELIGIBLE"]);
+    assert.match(r1.body.message, /You can give blood again from \d+ \w+ \d{4}/);
+
+    const wrong = await api.as("donor", { bloodGroup: "B+" });
+    const r2 = await wrong.post(`/api/requests/${id}/donate`);
+    assert.deepEqual([r2.status, r2.body.code], [400, "NOT_COMPATIBLE"]);
+    assert.equal(r2.body.message, "A O+ patient can't take B+ blood. Suitable groups: O+, O-");
+
+    // 90 days rested and O-: fine, one bag means inprogress straight away, as before
+    const good = await api.as("donor", { bloodGroup: "O-", lastDonatedAt: addDays(dhakaDate(), -90) });
+    const r3 = await good.post(`/api/requests/${id}/donate`);
+    assert.equal(r3.status, 200);
+    assert.deepEqual([r3.body.data.status, r3.body.data.donor.email, r3.body.data.confirmedCount, r3.body.data.unitsNeeded], ["inprogress", good.doc.email, 1, 1]);
+    assert.equal((await good.post(`/api/requests/${id}/donate`)).body.code, "ALREADY_DONOR");
+  });
+});
+
+describe("more than one bag", () => {
+  test("donors add up until the bags are covered, then it is inprogress, and done counts for all", async () => {
+    const owner = await api.as("donor");
+    const res = await owner.post("/api/requests", newRequest({ bloodGroup: "AB+", unitsNeeded: 3 }));
+    assert.equal(res.body.data.unitsNeeded, 3);
+    const id = res.body.data._id;
+    assert.equal((await owner.post("/api/requests", newRequest({ unitsNeeded: 5 }))).status, 400);
+
+    const [a, b, c, d] = [await api.as("donor", { name: "Ann" }), await api.as("donor", { name: "Ben" }), await api.as("donor", { name: "Cal" }), await api.as("donor")];
+    let r = await a.post(`/api/requests/${id}/donate`);
+    assert.deepEqual([r.body.data.status, r.body.data.confirmedCount, r.body.data.donor.name], ["pending", 1, "Ann"]);
+    r = await b.post(`/api/requests/${id}/donate`);
+    assert.deepEqual([r.body.data.status, r.body.data.confirmedCount], ["pending", 2]);
+    // still on the public list while it needs more donors
+    assert.equal((await api.request("GET", "/api/requests/pending")).body.meta.total, 1);
+    r = await c.post(`/api/requests/${id}/donate`);
+    assert.deepEqual([r.body.data.status, r.body.data.donors.map((x: { name: string }) => x.name), r.body.data.donor.name], ["inprogress", ["Ann", "Ben", "Cal"], "Ann"]);
+    assert.equal((await d.post(`/api/requests/${id}/donate`)).body.code, "NOT_PENDING");
+    assert.match((await notes(owner._id)).at(-1)!.body, /\(3 of 3 donors\)/);
+
+    // fewer bags than donors who said yes is refused
+    assert.equal((await owner.patch(`/api/requests/${id}`, { unitsNeeded: 2 })).body.code, "UNITS_TOO_LOW");
+
+    await owner.patch(`/api/requests/${id}/status`, { status: "done" });
+    for (const who of [a, b, c]) {
+      const me = (await who.get("/api/users/me")).body.data;
+      assert.equal(me.donationsCount, 1, who.doc.name);
+      assert.equal(me.lastDonatedAt <= dhakaDate(), true);
+      assert.equal((await who.get("/api/users/me/donations")).body.data[0].unitsNeeded, 3);
+      assert.equal((await who.get(`/api/requests/${id}/certificate`)).status, 200);
+    }
+  });
+});
+
+describe("I can't make it", () => {
+  test("the donor steps back, the request opens again and the requester hears why", async () => {
+    const owner = await api.as("donor", { email: "owner@t.dev" });
+    const donor = await api.as("donor", { name: "Dana Donor" });
+    const id = await api.addRequest(owner);
+    await donor.post(`/api/requests/${id}/donate`);
+
+    assert.equal((await owner.post(`/api/requests/${id}/withdraw`, { reason: "schedule" })).status, 403);
+    assert.equal((await donor.post(`/api/requests/${id}/withdraw`, { reason: "bored" })).status, 400);
+    const r = await donor.post(`/api/requests/${id}/withdraw`, { reason: "not_well" });
+    assert.equal(r.status, 200);
+    assert.deepEqual([r.body.data.status, r.body.data.donor, r.body.data.donors], ["pending", undefined, []]);
+    assert.deepEqual(
+      r.body.data.withdrawals.map((w: { name: string; reason: string }) => [w.name, w.reason]),
+      [["Dana Donor", "not_well"]],
+    );
+    assert.equal(r.body.data.statusHistory.at(-1).status, "pending");
+    const last = (await notes(owner._id)).at(-1)!;
+    assert.equal(last.type, "donor_withdrew");
+    assert.match(last.body, /Dana Donor isn't feeling well/);
+    // they can't step back twice, and someone else can take it now
+    assert.equal((await donor.post(`/api/requests/${id}/withdraw`, { reason: "other" })).status, 403);
+    assert.equal((await (await api.as("donor")).post(`/api/requests/${id}/donate`)).body.data.status, "inprogress");
+  });
+
+  test("with more bags the others stay and the first donor moves up", async () => {
+    const owner = await api.as("donor");
+    const id = await api.addRequest(owner, { unitsNeeded: 2 });
+    const a = await api.as("donor", { name: "Ann" });
+    const b = await api.as("donor", { name: "Ben" });
+    await a.post(`/api/requests/${id}/donate`);
+    await b.post(`/api/requests/${id}/donate`);
+    const r = await a.post(`/api/requests/${id}/withdraw`, { reason: "cant_travel" });
+    assert.deepEqual([r.body.data.status, r.body.data.donor.name, r.body.data.confirmedCount], ["pending", "Ben", 1]);
+  });
+});
+
+describe("the requester confirms", () => {
+  test("marking done with a thank-you note confirms it, the donor sees the note", async () => {
+    const owner = await api.as("donor", { name: "Rina Owner" });
+    const donor = await api.as("donor");
+    const id = await api.addRequest(owner);
+    await donor.post(`/api/requests/${id}/donate`);
+    assert.equal((await owner.patch(`/api/requests/${id}/status`, { status: "done", note: "x".repeat(301) })).status, 400);
+    const r = await owner.patch(`/api/requests/${id}/status`, { status: "done", note: "Thank you, Abba is home now." });
+    assert.deepEqual([r.body.data.confirmedByRequester, r.body.data.thankYouNote], [true, "Thank you, Abba is home now."]);
+    const mine = (await donor.get("/api/users/me/donations")).body.data[0];
+    assert.deepEqual([mine.confirmedByRequester, mine.thankYouNote], [true, "Thank you, Abba is home now."]);
+    assert.equal((await donor.get(`/api/requests/${id}/certificate`)).body.data.confirmedByRequester, true);
+    // the note only goes to people who may know the donor
+    assert.equal((await (await api.as("donor")).get(`/api/requests/${id}`)).body.data.thankYouNote, undefined);
+  });
+
+  test("done by a volunteer: the requester can still confirm and say thanks, once", async () => {
+    const owner = await api.as("donor", { name: "Rina Owner" });
+    const donor = await api.as("donor");
+    const volunteer = await api.as("volunteer");
+    const id = await api.addRequest(owner, { status: "inprogress", donor: { id: donor.id, name: "D", email: donor.doc.email } });
+    await volunteer.patch(`/api/requests/${id}/status`, { status: "done" });
+    assert.equal((await volunteer.post(`/api/requests/${id}/confirm`, {})).status, 403);
+    const r = await owner.post(`/api/requests/${id}/confirm`, { note: "Thanks a lot" });
+    assert.deepEqual([r.status, r.body.data.confirmedByRequester, r.body.data.thankYouNote], [200, true, "Thanks a lot"]);
+    assert.equal((await owner.post(`/api/requests/${id}/confirm`, { note: "again" })).body.code, "ALREADY_CONFIRMED");
+    const thanks = (await notes(donor._id)).at(-1)!;
+    assert.deepEqual([thanks.type, thanks.title, thanks.body], ["thank_you", "Rina Owner thanked you", "Thanks a lot"]);
+    const open = await api.addRequest(owner);
+    assert.equal((await owner.post(`/api/requests/${open}/confirm`, {})).body.code, "NOT_DONE");
+  });
+});
+
+describe("donors hear when plans change", () => {
+  test("back to pending, a moved time or a delete tells the donor; a new message doesn't", async () => {
+    const owner = await api.as("donor");
+    const admin = await api.as("admin");
+    const donor = await api.as("donor");
+    const take = async () => {
+      const id = await api.addRequest(owner);
+      await donor.post(`/api/requests/${id}/donate`);
+      return id;
+    };
+
+    const a = await take();
+    await admin.patch(`/api/requests/${a}/status`, { status: "pending" });
+    assert.equal((await notes(donor._id)).at(-1)!.type, "donor_released");
+
+    const b = await take();
+    const before = (await notes(donor._id)).length;
+    await owner.patch(`/api/requests/${b}`, { requestMessage: "Please bring your donor card if you have one." });
+    assert.equal((await notes(donor._id)).length, before);
+    await owner.patch(`/api/requests/${b}`, { donationTime: "16:00" });
+    const moved = (await notes(donor._id)).at(-1)!;
+    assert.equal(moved.type, "request_changed");
+    assert.match(moved.body, /4:00 PM/);
+
+    await owner.delete(`/api/requests/${b}`);
+    assert.equal((await notes(donor._id)).at(-1)!.title, "A request you were donating for was removed");
+  });
+});
+
+describe("closed requests", () => {
+  test("done can't be deleted or edited, canceled can't be edited but can be deleted", async () => {
+    const owner = await api.as("donor");
+    const done = await api.addRequest(owner, { status: "done" });
+    const del = await owner.delete(`/api/requests/${done}`);
+    assert.deepEqual([del.status, del.body.code, del.body.message], [409, "DONE_STAYS", "Finished donations stay in the donor's history"]);
+    assert.equal((await owner.patch(`/api/requests/${done}`, { hospitalName: "Another Hospital" })).body.code, "REQUEST_CLOSED");
+    const canceled = await api.addRequest(owner, { status: "canceled" });
+    assert.equal((await owner.patch(`/api/requests/${canceled}`, { hospitalName: "Another Hospital" })).status, 409);
+    assert.equal((await owner.delete(`/api/requests/${canceled}`)).status, 200);
+  });
+});
+
+describe("phone after a match", () => {
+  test("only the requester sees the donors' phones and only a donor sees the requester's", async () => {
+    const owner = await api.as("donor");
+    const donor = await api.as("donor");
+    const admin = await api.as("admin");
+    assert.equal((await owner.patch("/api/users/me", { phone: "+880 1712 345678" })).body.data.phone, "+880 1712 345678");
+    assert.equal((await donor.patch("/api/users/me", { phone: "01812-000111" })).status, 200);
+    assert.equal((await donor.patch("/api/users/me", { phone: "call me" })).status, 400);
+    const id = await api.addRequest(owner);
+
+    // nobody sees a phone before the match
+    assert.equal((await donor.get(`/api/requests/${id}`)).body.data.requesterPhone, undefined);
+    await donor.post(`/api/requests/${id}/donate`);
+    assert.equal((await owner.get(`/api/requests/${id}`)).body.data.donors[0].phone, "01812-000111");
+    assert.equal((await donor.get(`/api/requests/${id}`)).body.data.requesterPhone, "+880 1712 345678");
+    const staff = (await admin.get(`/api/requests/${id}`)).text;
+    assert.doesNotMatch(staff, /345678|000111/);
+
+    // never in lists, search, cards or the admin user list
+    for (const text of [
+      (await owner.get("/api/requests/mine")).text,
+      (await admin.get("/api/requests")).text,
+      (await admin.get("/api/admin/users")).text,
+      (await api.request("GET", "/api/donors/search")).text,
+      (await api.request("GET", `/api/requests/${id}/card`)).text,
+    ]) {
+      assert.doesNotMatch(text, /345678|000111/);
+    }
+    assert.equal((await owner.patch("/api/users/me", { phone: "" })).body.data.phone, null);
+  });
+});
+
+describe("donor search pages and compatible groups", () => {
+  test("pages with a total, exact group first, then compatible ones", async () => {
+    for (let i = 0; i < 12; i++) await api.as("donor", { name: `B plus ${String(i).padStart(2, "0")}`, bloodGroup: "B+" });
+    await api.as("donor", { name: "Omar O neg", bloodGroup: "O-" });
+    await api.as("donor", { name: "Bina B neg", bloodGroup: "B-" });
+    await api.as("donor", { name: "Ali A pos", bloodGroup: "A+" });
+
+    const first = await api.request("GET", "/api/donors/search?bloodGroup=B%2B&limit=5");
+    assert.deepEqual([first.body.data.length, first.body.meta.total, first.body.meta.pages], [5, 12, 3]);
+    const third = await api.request("GET", "/api/donors/search?bloodGroup=B%2B&limit=5&page=3");
+    assert.equal(third.body.data.length, 2);
+
+    const wide = await api.request("GET", "/api/donors/search?bloodGroup=B%2B&includeCompatible=true&limit=50");
+    assert.equal(wide.body.meta.total, 14);
+    const tail = wide.body.data.slice(-2).map((d: { name: string; match: string }) => [d.name, d.match]);
+    assert.deepEqual(tail, [["Bina B neg", "compatible"], ["Omar O neg", "compatible"]]);
+    assert.ok(wide.body.data.slice(0, 12).every((d: { match: string }) => d.match === "exact"));
+  });
+});
+
+describe("donate again email", () => {
+  test("only with the cron secret; donors whose 90 days ended yesterday, emails on", async () => {
+    assert.equal((await api.request("GET", "/api/cron/donate-again")).status, 503);
+    process.env.CRON_SECRET = "cron-test";
+    assert.equal((await api.request("GET", "/api/cron/donate-again", { headers: { authorization: "Bearer nope" } })).status, 401);
+
+    const today = dhakaDate();
+    await api.as("donor", { email: "ready@t.dev", lastDonatedAt: addDays(today, -90) });
+    await api.as("donor", { email: "quiet@t.dev", lastDonatedAt: addDays(today, -90), emailNearby: false });
+    await api.as("donor", { email: "early@t.dev", lastDonatedAt: addDays(today, -89) });
+    await api.as("donor", { email: "long@t.dev", lastDonatedAt: addDays(today, -200) });
+
+    // no smtp: found but nothing sent
+    const dry = await api.request("GET", "/api/cron/donate-again", { headers: { authorization: "Bearer cron-test" } });
+    assert.deepEqual([dry.status, dry.body.data.found, dry.body.data.sent], [200, 1, 0]);
+
+    process.env.SMTP_USER = "site@gmail.test";
+    process.env.SMTP_PASS = "test-only";
+    const sent: Array<{ to: string; subject: string }> = [];
+    mailTransport.send = async (emails) => {
+      sent.push(...emails);
+    };
+    const run = await api.request("GET", "/api/cron/donate-again", { headers: { authorization: "Bearer cron-test" } });
+    assert.equal(run.body.data.sent, 1);
+    assert.deepEqual(sent.map((e) => [e.to, e.subject]), [["ready@t.dev", "You can donate blood again"]]);
+  });
+});

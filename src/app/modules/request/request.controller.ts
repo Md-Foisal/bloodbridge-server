@@ -36,12 +36,20 @@ export const requestController = {
     res.json({ data: null, message: "Donation request deleted" });
   },
   async changeStatus(req: Request, res: Response) {
-    const data = await requestService.changeStatus(currentUser(req), idOf(req), req.body.status);
+    const data = await requestService.changeStatus(currentUser(req), idOf(req), req.body.status, req.body.note);
     res.json({ data, message: `Status changed to ${data.status}` });
   },
   async donate(req: Request, res: Response) {
     const data = await requestService.donate(currentUser(req), idOf(req));
     res.json({ data, message: "Thank you! The requester can now see you are coming" });
+  },
+  async withdraw(req: Request, res: Response) {
+    const data = await requestService.withdraw(currentUser(req), idOf(req), req.body.reason);
+    res.json({ data, message: "Thanks for letting them know" });
+  },
+  async confirm(req: Request, res: Response) {
+    const data = await requestService.confirm(currentUser(req), idOf(req), req.body.note);
+    res.json({ data, message: "Thank you sent" });
   },
   async card(req: Request, res: Response) {
     res.set("Cache-Control", "public, max-age=60, s-maxage=60").json({ data: await requestService.card(idOf(req)) });

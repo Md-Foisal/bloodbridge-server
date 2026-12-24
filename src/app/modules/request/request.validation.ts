@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { REQUEST_STATUSES, URGENCIES } from "../../utils/constants.js";
+import { MAX_UNITS, REQUEST_STATUSES, URGENCIES, WITHDRAW_REASONS } from "../../utils/constants.js";
 import { dhakaDate, isRealDate } from "../../utils/dates.js";
 import { pageQuerySchema } from "../../utils/pagination.js";
 import { bloodGroupQuery, bloodGroupSchema, geoId, optionalQuery } from "../../utils/zod.js";
@@ -34,12 +34,20 @@ const requestFields = {
   donationTime,
   requestMessage: text("Request message", 10, 1000),
   urgency: z.enum(URGENCIES, { error: "Urgency must be critical, urgent or normal" }),
+  unitsNeeded: z
+    .number({ error: "Bags needed must be a number" })
+    .int("Bags needed must be a whole number")
+    .min(1, "At least 1 bag")
+    .max(MAX_UNITS, `At most ${MAX_UNITS} bags`),
 };
+
+const note = z.string().trim().max(300, "Keep the note under 300 characters");
 
 export const createRequestSchema = z.object({
   ...requestFields,
   donationDate: donationDate.refine(notInPast, "Donation date can't be in the past"),
   urgency: requestFields.urgency.default("normal"),
+  unitsNeeded: requestFields.unitsNeeded.default(1),
 });
 
 // every field optional on edit, the past date check runs in the service only if the date changed
@@ -50,7 +58,15 @@ export const updateRequestSchema = z
 
 export const statusSchema = z.object({
   status: z.enum(REQUEST_STATUSES, { error: "Status must be pending, inprogress, done or canceled" }),
+  // the requester's thank-you when they mark it done
+  note: note.optional(),
 });
+
+export const withdrawSchema = z.object({
+  reason: z.enum(WITHDRAW_REASONS, { error: "Pick a reason" }),
+});
+
+export const confirmSchema = z.object({ note: note.optional() });
 
 export const statusFilter = optionalQuery(z.enum(REQUEST_STATUSES, { error: "Unknown status filter" }));
 

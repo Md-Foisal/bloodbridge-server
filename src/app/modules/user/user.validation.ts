@@ -17,6 +17,14 @@ export const updateMeSchema = z
     upazilaId: geoId.optional(),
     available: z.boolean({ error: "Available must be true or false" }).optional(),
     emailNearby: z.boolean({ error: "Email setting must be true or false" }).optional(),
+    // "" or null removes it
+    phone: z
+      .union([
+        z.literal("").transform(() => null),
+        z.string().trim().regex(/^\+?[0-9][0-9 -]{5,18}[0-9]$/, "Phone must look like +880 1712 345678"),
+      ])
+      .nullable()
+      .optional(),
     // null clears it
     lastDonatedAt: z
       .string()
