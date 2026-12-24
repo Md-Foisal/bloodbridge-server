@@ -104,6 +104,7 @@ describe("my donations", () => {
       hospitalName: "Dhaka Medical College Hospital",
       recipientDistrict: "Dhaka",
       recipientUpazila: "Dhamrai",
+      recipientName: "Rahima Begum Khan",
       recipientFirstName: "Rahima",
       bloodGroup: "B+",
       urgency: "critical",

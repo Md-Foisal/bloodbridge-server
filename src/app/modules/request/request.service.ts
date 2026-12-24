@@ -84,7 +84,7 @@ function assertOwnerOrAdmin(user: AuthUser, doc: DonationRequestDoc, action: str
 // a social sign-up has to add blood group and place before asking or giving
 function assertProfileComplete(user: AuthUser) {
   if (!isProfileComplete(user.doc)) {
-    throw new AppError(403, "Add your blood group, district and upazila to your profile first", "PROFILE_INCOMPLETE");
+    throw new AppError(403, "Please complete your profile first", "PROFILE_INCOMPLETE");
   }
 }
 

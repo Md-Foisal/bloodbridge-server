@@ -53,7 +53,7 @@ async function donations(user: UserDoc): Promise<MyDonation[]> {
     hospitalName: doc.hospitalName,
     recipientDistrict: doc.recipientDistrict,
     recipientUpazila: doc.recipientUpazila,
-    // first name only, the rest of the request stays private
+    recipientName: doc.recipientName,
     recipientFirstName: doc.recipientName.trim().split(/\s+/)[0],
     bloodGroup: doc.bloodGroup,
     urgency: doc.urgency ?? "normal",

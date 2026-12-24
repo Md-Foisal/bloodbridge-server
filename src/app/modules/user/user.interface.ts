@@ -61,6 +61,7 @@ export interface MyDonation {
   hospitalName: string;
   recipientDistrict: string;
   recipientUpazila: string;
+  recipientName: string; // the donor may know who they gave to (the certificate shows it)
   recipientFirstName: string;
   bloodGroup: string;
   urgency: "critical" | "urgent" | "normal";

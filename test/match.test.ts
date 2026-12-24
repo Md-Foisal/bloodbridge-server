@@ -48,7 +48,7 @@ describe("social sign-ups and profileComplete", () => {
     const id = await api.addRequest(owner);
     const refused = await social.post(`/api/requests/${id}/donate`);
     assert.equal(refused.status, 403);
-    assert.match(JSON.stringify(refused.body), /PROFILE_INCOMPLETE/);
+    assert.deepEqual([refused.body.code, refused.body.message], ["PROFILE_INCOMPLETE", "Please complete your profile first"]);
     assert.equal((await social.post("/api/requests", newRequest())).status, 403);
 
     const done = await social.patch("/api/users/me", { bloodGroup: "B-", districtId: "47", upazilaId: "366", emailNearby: false });
@@ -162,6 +162,19 @@ describe("match emails", () => {
     assert.equal(res.status, 201);
     await settle(() => tried);
     assert.ok(tried);
+  });
+});
+
+describe("passed dates", () => {
+  test("the owner moves a passed date ahead and the flag clears, the request is public again", async () => {
+    const owner = await api.as("donor");
+    const id = await api.addRequest(owner, { donationDate: addDays(dhakaDate(), -2), recipientName: "Moved Date" });
+    assert.equal((await owner.get(`/api/requests/${id}`)).body.data.datePassed, true);
+    const res = await owner.patch(`/api/requests/${id}`, { donationDate: addDays(dhakaDate(), 3), donationTime: "11:00" });
+    assert.equal(res.status, 200);
+    assert.equal((await owner.get(`/api/requests/${id}`)).body.data.datePassed, false);
+    const names = (await api.request("GET", "/api/requests/pending")).body.data.map((r: { recipientName: string }) => r.recipientName);
+    assert.deepEqual(names, ["Moved Date"]);
   });
 });
 
