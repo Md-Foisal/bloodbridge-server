@@ -367,29 +367,33 @@ function giveDonationHistory(list: DonationRequestDoc[], users: SeedUser[]) {
     }
   }
 
-  // a few requests need more than one bag: two filling up, one still waiting for its first donor
-  const helpers = (r: DonationRequestDoc, n: number) =>
-    users
-      .slice(3)
-      .filter((u) => u.role === "donor" && !u._id.equals(r.requesterId) && CAN_RECEIVE_FROM[r.bloodGroup].includes(u.person.bloodGroup))
-      .slice(0, n);
-  const pending = list.filter((r) => r.status === "pending");
-  const fill = (r: DonationRequestDoc | undefined, units: number, confirmed: number) => {
+  // a few requests need more than one bag: two in progress and still filling up,
+  // one still waiting for its first donor (the open requests on the map stay as they are)
+  const fill = (r: DonationRequestDoc | undefined, units: number, extra: number) => {
     if (!r) return;
     r.unitsNeeded = units;
-    const donors = helpers(r, confirmed).map((u, k) => ({
-      id: u._id.toHexString(),
-      name: u.name,
-      email: u.email,
-      at: new Date(r.createdAt.getTime() + (k + 1) * 2 * HOUR),
-    }));
-    if (donors.length) Object.assign(r, { donors, donor: { id: donors[0].id, name: donors[0].name, email: donors[0].email } });
+    const first = r.donor ? [r.donor] : [];
+    const more = users
+      .slice(3)
+      .filter(
+        (u) =>
+          u.role === "donor" &&
+          !u._id.equals(r.requesterId) &&
+          u._id.toHexString() !== r.donor?.id &&
+          u !== demoDonor &&
+          CAN_RECEIVE_FROM[r.bloodGroup].includes(u.person.bloodGroup),
+      )
+      .slice(0, extra)
+      .map((u, k) => ({ id: u._id.toHexString(), name: u.name, email: u.email, at: new Date(r.createdAt.getTime() + (k + 3) * HOUR) }));
+    const accepted = r.statusHistory.find((h) => h.status === "inprogress")?.at;
+    r.donors = [...first.map((d) => ({ ...d, ...(accepted && { at: accepted }) })), ...more];
   };
-  // the demo donor's own open request: 1 of 2 donors so far
-  fill(pending.find((r) => r.requesterId.equals(demoDonor._id)), 2, 1);
-  const others = pending.filter((r) => !r.requesterId.equals(demoDonor._id));
-  fill(others[0], 3, 2);
-  fill(others[1], 2, 0);
+  const inprogress = list.filter((r) => r.status === "inprogress");
+  // the demo donor's own request: 1 of 2 donors so far
+  fill(inprogress.find((r) => r.requesterId.equals(demoDonor._id)), 2, 0);
+  // someone else's: 2 of 3 (not the one the demo donor is going to)
+  fill(inprogress.find((r) => !r.requesterId.equals(demoDonor._id) && r.donor?.id !== demoDonor._id.toHexString()), 3, 1);
+  fill(list.find((r) => r.status === "pending" && !r.requesterId.equals(demoDonor._id)), 2, 0);
 }
 
 function createFundings(users: SeedUser[]) {
