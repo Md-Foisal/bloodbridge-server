@@ -15,6 +15,7 @@ import { config } from "../src/app/config/index.js";
 import { geoService } from "../src/app/modules/geo/geo.service.js";
 import type { DonationRequestDoc, StatusChange } from "../src/app/modules/request/request.interface.js";
 import type { BloodGroup, Role, RequestStatus, Urgency } from "../src/app/utils/constants.js";
+import { CAN_RECEIVE_FROM } from "../src/app/utils/constants.js";
 import { addDays, dhakaDate, dhakaDayStart, readableDateTime } from "../src/app/utils/dates.js";
 import { hashPassword } from "./password.js";
 import {
@@ -169,6 +170,10 @@ async function createUsers(db: Db) {
   userDocs[3 + 31].status = "blocked";
   // and three switched "available to donate" off
   for (const i of [3 + 7, 3 + 19, 3 + 27]) Object.assign(userDocs[i], { available: false });
+  // about a third added a phone number (only shown to the other side of a match)
+  userDocs.forEach((doc, i) => {
+    if (i < 3 || i % 3 === 0) Object.assign(doc, { phone: `+880 1${7 + (i % 3)}${String(10 + ((i * 37) % 90))}-${String(200000 + ((i * 7919) % 700000))}` });
+  });
 
   await db.collection("user").insertMany(userDocs);
   await db.collection("account").insertMany(accountDocs);
@@ -343,6 +348,48 @@ function giveDonationHistory(list: DonationRequestDoc[], users: SeedUser[]) {
   const rest = done.filter((r) => !demoDone.includes(r));
   const regulars = [users[3 + 4], users[3 + 10], users[3 + 20]];
   rest.slice(0, 10).forEach((r, i) => setDonor(r, regulars[i < 4 ? 0 : i < 7 ? 1 : 2]));
+
+  // the requester confirmed the demo donor's latest donation and said thank you
+  const latest = demoDone[0];
+  if (latest) {
+    const doneAt = latest.statusHistory.find((h) => h.status === "done")?.at ?? latest.updatedAt;
+    Object.assign(latest, {
+      confirmedByRequester: true,
+      confirmedAt: doneAt,
+      thankYouNote: `Thank you so much. ${latest.recipientName.split(" ")[0]} is doing well after the operation.`,
+    });
+  }
+  // and most requesters who closed their own request confirmed it too
+  for (const r of list) {
+    const closedBy = r.statusHistory.at(-1)?.by;
+    if (r.status === "done" && closedBy === r.requesterId.toHexString() && !r.confirmedByRequester) {
+      Object.assign(r, { confirmedByRequester: true, confirmedAt: r.statusHistory.at(-1)!.at });
+    }
+  }
+
+  // a few requests need more than one bag: two filling up, one still waiting for its first donor
+  const helpers = (r: DonationRequestDoc, n: number) =>
+    users
+      .slice(3)
+      .filter((u) => u.role === "donor" && !u._id.equals(r.requesterId) && CAN_RECEIVE_FROM[r.bloodGroup].includes(u.person.bloodGroup))
+      .slice(0, n);
+  const pending = list.filter((r) => r.status === "pending");
+  const fill = (r: DonationRequestDoc | undefined, units: number, confirmed: number) => {
+    if (!r) return;
+    r.unitsNeeded = units;
+    const donors = helpers(r, confirmed).map((u, k) => ({
+      id: u._id.toHexString(),
+      name: u.name,
+      email: u.email,
+      at: new Date(r.createdAt.getTime() + (k + 1) * 2 * HOUR),
+    }));
+    if (donors.length) Object.assign(r, { donors, donor: { id: donors[0].id, name: donors[0].name, email: donors[0].email } });
+  };
+  // the demo donor's own open request: 1 of 2 donors so far
+  fill(pending.find((r) => r.requesterId.equals(demoDonor._id)), 2, 1);
+  const others = pending.filter((r) => !r.requesterId.equals(demoDonor._id));
+  fill(others[0], 3, 2);
+  fill(others[1], 2, 0);
 }
 
 function createFundings(users: SeedUser[]) {
