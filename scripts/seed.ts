@@ -391,7 +391,12 @@ function giveDonationHistory(list: DonationRequestDoc[], users: SeedUser[]) {
     if (i === 1 || i === 3) r.urgency = "critical";
   });
   const open = list.find((r) => r.status === "inprogress" && notMine(r));
-  if (open) setDonor(open, demoDonor);
+  // the demo donor is going to donate in a few days: the request the demo film opens
+  // to show a phone number only the people on a request can see
+  if (open) {
+    setDonor(open, demoDonor);
+    open.donationDate = addDays(today, 3);
+  }
 
   // three regulars with 4, 3 and 3 donations
   const rest = done.filter((r) => !demoDone.includes(r));
@@ -572,6 +577,12 @@ try {
   const fundings = createFundings(users);
   const { insertedIds } = await db.collection("donationRequests").insertMany(requests);
   requests.forEach((r, i) => Object.assign(r, { _id: insertedIds[i] }));
+  // the requester of the demo donor's upcoming donation has a phone, so he sees it on the details page
+  const demoId = users[2]._id.toHexString();
+  const upcoming = requests.find((r) => r.status === "inprogress" && r.donor?.id === demoId);
+  if (upcoming) {
+    await db.collection("user").updateOne({ _id: upcoming.requesterId, phone: { $exists: false } }, { $set: { phone: "+880 1712-480316" } });
+  }
   const withLastDonation = await setLastDonations(db, users, requests);
   const joinedRecently = await spreadJoins(db, users, requests);
   await db.collection("notifications").insertMany(createNotifications(users, requests));

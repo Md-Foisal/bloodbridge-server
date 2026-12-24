@@ -325,7 +325,7 @@ describe("no time in the past", () => {
 });
 
 describe("demo requests never run dry", () => {
-  test("the daily job moves seeded open requests near their date 14-21 days on, nothing else", async () => {
+  test("the daily job moves seeded open and in-progress requests near their date 14-21 days on, nothing else", async () => {
     process.env.CRON_SECRET = "cron-test";
     const owner = await api.as("donor");
     const today = dhakaDate();
@@ -334,11 +334,12 @@ describe("demo requests never run dry", () => {
     const later = await api.addRequest(owner, { seed: true, donationDate: addDays(today, 10) });
     const real = await api.addRequest(owner, { donationDate: addDays(today, 1) });
     const done = await api.addRequest(owner, { seed: true, status: "done", donationDate: addDays(today, 1) });
+    const going = await api.addRequest(owner, { seed: true, status: "inprogress", donationDate: addDays(today, 2) });
 
     const run = await api.request("GET", "/api/cron/donate-again", { headers: { authorization: "Bearer cron-test" } });
-    assert.equal(run.body.data.demoRequestsMoved, 2);
+    assert.equal(run.body.data.demoRequestsMoved, 3);
     const dateOf = async (id: string) => (await api.requests.findOne({ recipientName: { $exists: true }, _id: new (await import("mongodb")).ObjectId(id) }))!.donationDate;
-    for (const id of [soon, passed]) {
+    for (const id of [soon, passed, going]) {
       const d = await dateOf(id);
       assert.ok(d >= addDays(today, 14) && d <= addDays(today, 21), d);
     }

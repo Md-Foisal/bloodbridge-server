@@ -35,12 +35,12 @@ async function donateAgain(today = dhakaDate()) {
   return { date: today, found: people.length, sent };
 }
 
-// demo data that never runs dry: seeded open requests whose date is two days away or less
+// demo data that never runs dry: seeded open and in-progress requests whose date is two days away or less
 // move 14 to 21 days ahead, so the public list and the map always have open requests.
 // requests real people post are never touched
 async function refreshDemoRequests(today = dhakaDate()) {
   const col = await requestsCol();
-  const due = await col.find({ seed: true, status: "pending", donationDate: { $lte: addDays(today, 2) } }, { projection: { _id: 1 } }).toArray();
+  const due = await col.find({ seed: true, status: { $in: ["pending", "inprogress"] }, donationDate: { $lte: addDays(today, 2) } }, { projection: { _id: 1 } }).toArray();
   if (!due.length) return 0;
   const now = new Date();
   await col.bulkWrite(
