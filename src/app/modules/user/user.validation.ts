@@ -21,7 +21,12 @@ export const updateMeSchema = z
     phone: z
       .union([
         z.literal("").transform(() => null),
-        z.string().trim().regex(/^\+?[0-9][0-9 -]{5,18}[0-9]$/, "Phone must look like +880 1712 345678"),
+        // digits with spaces or dashes, an optional + in front, 8 to 15 digits in all (same rule as the site)
+        z
+          .string()
+          .trim()
+          .regex(/^\+?[0-9][0-9 -]*[0-9]$/, "Phone must look like +880 1712 345678")
+          .refine((v) => /^\d{8,15}$/.test(v.replace(/\D/g, "")), "Phone must have 8 to 15 digits"),
       ])
       .nullable()
       .optional(),

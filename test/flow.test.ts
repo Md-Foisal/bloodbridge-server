@@ -222,6 +222,11 @@ describe("phone after a match", () => {
     assert.equal((await owner.patch("/api/users/me", { phone: "+880 1712 345678" })).body.data.phone, "+880 1712 345678");
     assert.equal((await donor.patch("/api/users/me", { phone: "01812-000111" })).status, 200);
     assert.equal((await donor.patch("/api/users/me", { phone: "call me" })).status, 400);
+    // 8 to 15 digits, spaces and dashes don't count
+    assert.equal((await donor.patch("/api/users/me", { phone: "123-4567" })).body.message, "Phone must have 8 to 15 digits");
+    assert.equal((await donor.patch("/api/users/me", { phone: "+1234 5678 9012 3456" })).status, 400);
+    assert.equal((await donor.patch("/api/users/me", { phone: "1234 5678" })).status, 200);
+    assert.equal((await donor.patch("/api/users/me", { phone: "01812-000111" })).status, 200);
     const id = await api.addRequest(owner);
 
     // nobody sees a phone before the match
