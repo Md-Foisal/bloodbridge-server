@@ -217,3 +217,27 @@ describe("donation certificate", () => {
     assert.equal((await donor.get("/api/requests/64b7f0c2a1b2c3d4e5f60789/certificate")).status, 404);
   });
 });
+
+describe("share card", () => {
+  test("public, only the card fields, cached, 404 for canceled or unknown", async () => {
+    const owner = await api.as("donor");
+    const donor = await api.as("donor");
+    const id = await api.addRequest(owner, { urgency: "critical", donor: { id: donor.id, name: "Secret Donor", email: "d@t.dev" } });
+    const res = await api.request("GET", `/api/requests/${id}/card`);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("cache-control"), "public, max-age=60, s-maxage=60");
+    assert.deepEqual(Object.keys(res.body.data).sort(), [
+      "bloodGroup", "datePassed", "donationDate", "donationTime", "hospitalName", "id", "recipientDistrict", "recipientUpazila", "status", "urgency",
+    ]);
+    assert.deepEqual([res.body.data.id, res.body.data.urgency, res.body.data.datePassed], [id, "critical", false]);
+    assert.doesNotMatch(res.text, /Rahima|Secret Donor|Secretariat|@test\.dev|@t\.dev/);
+
+    const done = await api.addRequest(owner, { status: "done" });
+    assert.equal((await api.request("GET", `/api/requests/${done}/card`)).body.data.status, "done");
+    const canceled = await api.addRequest(owner, { status: "canceled" });
+    assert.equal((await api.request("GET", `/api/requests/${canceled}/card`)).status, 404);
+    assert.equal((await api.request("GET", "/api/requests/64b7f0c2a1b2c3d4e5f60789/card")).status, 404);
+    const passed = await api.addRequest(owner, { donationDate: addDays(dhakaDate(), -1) });
+    assert.equal((await api.request("GET", `/api/requests/${passed}/card`)).body.data.datePassed, true);
+  });
+});

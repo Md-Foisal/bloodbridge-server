@@ -350,6 +350,25 @@ async function donate(user: AuthUser, id: ObjectId) {
   return shape(updated);
 }
 
+// the public share card: enough for the picture, nothing that points to a person.
+// canceled ones are gone, done ones stay so an old share can say it was helped
+async function card(id: ObjectId) {
+  const doc = await (await requestsCol()).findOne({ _id: id, status: { $ne: "canceled" } });
+  if (!doc) throw new AppError(404, "Request not found", "NOT_FOUND");
+  return {
+    id: doc._id.toHexString(),
+    bloodGroup: doc.bloodGroup,
+    hospitalName: doc.hospitalName,
+    recipientDistrict: doc.recipientDistrict,
+    recipientUpazila: doc.recipientUpazila,
+    donationDate: doc.donationDate,
+    donationTime: doc.donationTime,
+    urgency: doc.urgency ?? "normal",
+    status: doc.status,
+    datePassed: isDatePassed(doc),
+  };
+}
+
 // what the donor's certificate shows, only for the donor of a finished donation
 async function certificate(user: AuthUser, id: ObjectId) {
   const doc = await findOr404(id);
@@ -385,4 +404,5 @@ export const requestService = {
   changeStatus,
   donate,
   certificate,
+  card,
 };

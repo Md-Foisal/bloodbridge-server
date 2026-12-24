@@ -21,5 +21,6 @@ router.delete("/:id", auth(), requestController.remove);
 router.patch("/:id/status", auth(), validateRequest(statusSchema), requestController.changeStatus);
 router.post("/:id/donate", auth(), requestController.donate);
 router.get("/:id/certificate", auth(), requestController.certificate);
+router.get("/:id/card", requestController.card);
 
 export const RequestRoutes = router;

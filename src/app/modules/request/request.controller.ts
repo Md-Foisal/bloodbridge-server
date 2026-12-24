@@ -43,6 +43,9 @@ export const requestController = {
     const data = await requestService.donate(currentUser(req), idOf(req));
     res.json({ data, message: "Thank you! The requester can now see you are coming" });
   },
+  async card(req: Request, res: Response) {
+    res.set("Cache-Control", "public, max-age=60, s-maxage=60").json({ data: await requestService.card(idOf(req)) });
+  },
   async certificate(req: Request, res: Response) {
     res.json({ data: await requestService.certificate(currentUser(req), idOf(req)) });
   },
