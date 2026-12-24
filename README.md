@@ -79,7 +79,7 @@ All routes start with `/api`. Lists come back as `{ data, meta: { page, limit, t
 | GET | `/cron/donate-again` (daily: "you can donate again" email, and seeded demo requests near their date move 14 to 21 days on) | Vercel cron (`CRON_SECRET`) |
 | POST | `/requests/:id/donate` | logged in, active, complete profile, not the requester |
 | GET | `/requests/:id/certificate` (certificate data for a done donation) | the donor only |
-| GET | `/requests/:id/card` (share card: blood group, hospital, place, date, urgency, status, `datePassed`; no names or contacts; canceled is a 404) | public (cached 60 s) |
+| GET | `/requests/:id/card` (share card: blood group, hospital, place, date, urgency, status, `datePassed`, `unitsNeeded`, `confirmedCount`; no names or contacts; canceled is a 404) | public (cached 60 s) |
 | GET | `/notifications?limit` | logged in (blocked too) |
 | PATCH | `/notifications/:id/read`, `/notifications/read-all` | owner (blocked too) |
 | GET | `/fundings?page&limit` | logged in |

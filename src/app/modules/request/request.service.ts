@@ -621,6 +621,9 @@ async function card(id: ObjectId) {
     urgency: doc.urgency ?? "normal",
     status: doc.status,
     datePassed: isDatePassed(doc),
+    // counts only, so the share page knows if one more donor is still needed
+    unitsNeeded: doc.unitsNeeded ?? 1,
+    confirmedCount: donorsOf(doc).length,
   };
 }
 

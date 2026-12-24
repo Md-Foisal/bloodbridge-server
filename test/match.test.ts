@@ -228,9 +228,11 @@ describe("share card", () => {
     assert.equal(res.status, 200);
     assert.equal(res.headers.get("cache-control"), "public, max-age=60, s-maxage=60");
     assert.deepEqual(Object.keys(res.body.data).sort(), [
-      "bloodGroup", "datePassed", "donationDate", "donationTime", "hospitalName", "id", "recipientDistrict", "recipientUpazila", "status", "urgency",
+      "bloodGroup", "confirmedCount", "datePassed", "donationDate", "donationTime", "hospitalName", "id", "recipientDistrict", "recipientUpazila",
+      "status", "unitsNeeded", "urgency",
     ]);
     assert.deepEqual([res.body.data.id, res.body.data.urgency, res.body.data.datePassed], [id, "critical", false]);
+    assert.deepEqual([res.body.data.unitsNeeded, res.body.data.confirmedCount], [1, 1]);
     assert.doesNotMatch(res.text, /Rahima|Secret Donor|Secretariat|@test\.dev|@t\.dev/);
 
     const done = await api.addRequest(owner, { status: "done" });

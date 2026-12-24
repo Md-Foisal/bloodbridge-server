@@ -331,8 +331,13 @@ describe("phone after a match", () => {
     await donor.post(`/api/requests/${id}/donate`);
     assert.equal((await owner.get(`/api/requests/${id}`)).body.data.donors[0].phone, "01812-000111");
     assert.equal((await donor.get(`/api/requests/${id}`)).body.data.requesterPhone, "+880 1712 345678");
-    const staff = (await admin.get(`/api/requests/${id}`)).text;
-    assert.doesNotMatch(staff, /345678|000111/);
+    const staff = await admin.get(`/api/requests/${id}`);
+    assert.doesNotMatch(staff.text, /345678|000111/);
+    // staff see who confirmed, without phones
+    assert.deepEqual(Object.keys(staff.body.data.donors[0]).sort(), ["at", "email", "id", "name"]);
+    assert.equal(staff.body.data.donors[0].id, donor.id);
+    const volunteerView = await (await api.as("volunteer")).get(`/api/requests/${id}`);
+    assert.equal(volunteerView.body.data.donors.length, 1);
 
     // never in lists, search, cards or the admin user list
     for (const text of [
