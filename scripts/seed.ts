@@ -141,7 +141,8 @@ async function createUsers(db: Db) {
       name: person.name,
       email,
       emailVerified: false,
-      image: `https://randomuser.me/api/portraits/${person.gender}/${(i * 7 + 3) % 99}.jpg`,
+      // no stock photos: the site shows initials until someone adds their own picture
+      image: null,
       role,
       status: "active",
       available: true,
