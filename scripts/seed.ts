@@ -322,7 +322,37 @@ function createRequests(users: SeedUser[]) {
     };
   });
   giveDonationHistory(list, users);
+  addStepTimes(list);
   return list.map((r) => ({ ...r, seed: true }));
+}
+
+const THANKS = [
+  "Thank you for coming so quickly. The surgery went well.",
+  "We can't thank you enough. She is home now.",
+  "Thank you for your kindness, it meant a lot to our family.",
+  "He is recovering well. Thank you for giving your time.",
+  "Thank you so much for helping a stranger.",
+];
+
+// the times the progress line on a request shows: when each donor said yes,
+// when it was done or canceled, and when the requester said thank you
+function addStepTimes(list: DonationRequestDoc[]) {
+  let thanked = 0;
+  for (const r of list) {
+    const accepted = r.statusHistory.find((h) => h.status === "inprogress")?.at;
+    if (r.donor && !r.donor.at && accepted) r.donor = { ...r.donor, at: accepted };
+    if (r.donors) r.donors = r.donors.map((d) => ({ ...d, at: d.at ?? accepted }));
+    const closed = r.statusHistory.at(-1)!.at;
+    if (r.status === "canceled") r.canceledAt = closed;
+    if (r.status !== "done") continue;
+    r.doneAt = closed;
+    // a few more requesters wrote a thank-you, a couple of hours after it was done
+    if (r.confirmedByRequester && !r.thankYouNote && thanked < 8) {
+      r.thankYouNote = THANKS[thanked % THANKS.length];
+      thanked += 1;
+    }
+    if (r.thankYouNote) r.thankedAt = new Date(Math.min(closed.getTime() + (1 + (thanked % 4)) * HOUR, Date.now() - 30 * 60 * 1000));
+  }
 }
 
 // the demo donor and a few regulars get a real donation history, so the profile

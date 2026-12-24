@@ -1,12 +1,12 @@
 import { z } from "zod";
 import { pageQuerySchema } from "../../utils/pagination.js";
 import { optionalQuery } from "../../utils/zod.js";
-import { CONTACT_STATUSES, CONTACT_TOPICS } from "./contact.interface.js";
+import { CONTACT_STATUSES, PUBLIC_TOPICS } from "./contact.interface.js";
 
 export const contactSchema = z.object({
   name: z.string({ error: "Name is required" }).trim().min(2, "Name is too short").max(80, "Name is too long"),
   email: z.email({ error: "Enter a valid email" }).trim().toLowerCase().max(120),
-  topic: z.enum(CONTACT_TOPICS, { error: "Topic must be donating, request, site or other" }).default("other"),
+  topic: z.enum(PUBLIC_TOPICS, { error: "Topic must be donating, request, site or other" }).default("other"),
   message: z
     .string({ error: "Message is required" })
     .trim()

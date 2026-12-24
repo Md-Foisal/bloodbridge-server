@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { MAX_UNITS, REQUEST_STATUSES, URGENCIES, WITHDRAW_REASONS } from "../../utils/constants.js";
+import { MAX_UNITS, REPORT_REASONS, REQUEST_STATUSES, URGENCIES, WITHDRAW_REASONS } from "../../utils/constants.js";
 import { dhakaDate, dhakaTime, isRealDate } from "../../utils/dates.js";
 import { pageQuerySchema } from "../../utils/pagination.js";
 import { bloodGroupQuery, bloodGroupSchema, geoId, optionalQuery } from "../../utils/zod.js";
@@ -72,6 +72,15 @@ export const withdrawSchema = z.object({
 });
 
 export const confirmSchema = z.object({ note: note.optional() });
+
+export const reportSchema = z.object({
+  reason: z.enum(REPORT_REASONS, { error: "Pick a reason" }),
+  note: z.string().trim().max(300, "Keep the note under 300 characters").optional(),
+});
+
+export const forMeQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(10).default(3),
+});
 
 export const statusFilter = optionalQuery(z.enum(REQUEST_STATUSES, { error: "Unknown status filter" }));
 

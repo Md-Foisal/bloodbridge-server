@@ -1,11 +1,13 @@
 import { ObjectId, type Filter } from "mongodb";
-import { requestArchiveCol, requestsCol, usersCol } from "../../config/collections.js";
+import { contactCol, requestArchiveCol, requestsCol, usersCol } from "../../config/collections.js";
 import type { AuthUser } from "../../middlewares/auth.js";
 import { AppError } from "../../utils/AppError.js";
 import {
   CAN_RECEIVE_FROM,
   REQUEST_STATUSES,
   URGENCIES,
+  type BloodGroup,
+  type ReportReason,
   type RequestStatus,
   type Urgency,
   type WithdrawReason,
@@ -23,7 +25,7 @@ import {
 import { inBackground } from "../../utils/mailer.js";
 import { isProfileComplete } from "../user/user.utils.js";
 import { emailAboutRequest, emailDonorComing, emailNearbyDonors } from "./request.emails.js";
-import { donorsOf } from "./request.utils.js";
+import { asDonor, donorsOf } from "./request.utils.js";
 import { escapeRegex, paged, skipFor, type PageQuery } from "../../utils/pagination.js";
 import { geoService } from "../geo/geo.service.js";
 import { notificationService } from "../notification/notification.service.js";
@@ -52,6 +54,10 @@ const isDatePassed = (doc: Pick<DonationRequestDoc, "status" | "donationDate" | 
   return doc.donationDate < today || (doc.donationDate === today && Boolean(doc.donationTime) && doc.donationTime <= dhakaTime());
 };
 
+// when a step was reached: the saved time, or for older requests the status history
+const lastTime = (doc: Pick<DonationRequestDoc, "statusHistory">, status: RequestStatus) =>
+  (doc.statusHistory ?? []).filter((h) => h.status === status).at(-1)?.at ?? null;
+
 const shape = <T extends DonationRequestDoc>(doc: T) => ({
   ...doc,
   urgency: doc.urgency ?? "normal",
@@ -59,6 +65,9 @@ const shape = <T extends DonationRequestDoc>(doc: T) => ({
   unitsNeeded: doc.unitsNeeded ?? 1,
   donors: donorsOf(doc),
   confirmedCount: donorsOf(doc).length,
+  doneAt: doc.status === "done" ? (doc.doneAt ?? lastTime(doc, "done")) : null,
+  thankedAt: doc.status === "done" ? (doc.thankedAt ?? null) : null,
+  canceledAt: doc.status === "canceled" ? (doc.canceledAt ?? lastTime(doc, "canceled")) : null,
 });
 
 // "normal" also matches the old requests that have no urgency saved
@@ -425,15 +434,25 @@ async function changeStatus(user: AuthUser, id: ObjectId, status: RequestStatus,
 
   const now = new Date();
   const confirm = status === "done" && owner;
+  const thanked = confirm && Boolean(note);
+  // the step times of the old status go, the new one gets its time
+  const stale = ["doneAt", "thankedAt", "canceledAt"].filter(
+    (k) => !(k === "doneAt" && status === "done") && !(k === "canceledAt" && status === "canceled") && !(k === "thankedAt" && thanked),
+  );
   const update = {
     $set: {
       status,
       updatedAt: now,
-      ...(confirm && { confirmedByRequester: true, confirmedAt: now, ...(note && { thankYouNote: note }) }),
+      ...(status === "done" && { doneAt: now }),
+      ...(status === "canceled" && { canceledAt: now }),
+      ...(confirm && { confirmedByRequester: true, confirmedAt: now, ...(note && { thankYouNote: note, thankedAt: now }) }),
     },
     $push: { statusHistory: { status, at: now, by: user.id } },
-    // back to pending means nobody is coming any more
-    ...(status === "pending" && { $unset: { donor: "" as const, donors: "" as const } }),
+    $unset: {
+      ...Object.fromEntries(stale.map((k) => [k, "" as const])),
+      // back to pending means nobody is coming any more
+      ...(status === "pending" && { donor: "" as const, donors: "" as const }),
+    },
   };
   // the status in the filter stops two people changing it at the same moment
   const updated = await (await requestsCol()).findOneAndUpdate({ _id: id, status: doc.status }, update, {
@@ -588,7 +607,7 @@ async function confirm(user: AuthUser, id: ObjectId, note?: string) {
   const now = new Date();
   const updated = await (await requestsCol()).findOneAndUpdate(
     { _id: id },
-    { $set: { confirmedByRequester: true, confirmedAt: doc.confirmedAt ?? now, updatedAt: now, ...(note && { thankYouNote: note }) } },
+    { $set: { confirmedByRequester: true, confirmedAt: doc.confirmedAt ?? now, updatedAt: now, ...(note && { thankYouNote: note, thankedAt: now }) } },
     { returnDocument: "after" },
   );
   if (!updated) throw new AppError(404, "Donation request not found", "NOT_FOUND");
@@ -604,6 +623,105 @@ async function confirm(user: AuthUser, id: ObjectId, note?: string) {
     );
   }
   return shape(updated);
+}
+
+// donor home: open requests this person's blood suits, nearest first, then the soonest.
+// open = pending, or in progress and still short of bags. not their own, not ones they joined
+async function forMe(user: AuthUser, limit: number) {
+  const me = user.doc;
+  const group = me.bloodGroup as BloodGroup | undefined;
+  const nextEligible = nextEligibleDate(me.lastDonatedAt);
+  const reason = !group ? "no_blood_group" : me.available === false ? "unavailable" : !isEligible(me.lastDonatedAt) ? "not_eligible" : null;
+  const meta = { reason, nextEligibleDate: reason === "not_eligible" ? nextEligible : null };
+  if (reason) return { data: [], meta };
+
+  const groups = (Object.keys(CAN_RECEIVE_FROM) as BloodGroup[]).filter((g) => CAN_RECEIVE_FROM[g].includes(group!));
+  const district = me.districtId ?? "";
+  const division = district ? geoService.neighbours(district) : [];
+  const rows = await (await requestsCol())
+    .aggregate<DonationRequestDoc & { _id: ObjectId }>([
+      {
+        $match: {
+          bloodGroup: { $in: groups },
+          requesterId: { $ne: user._id },
+          $nor: [asDonor(user.id)],
+          $and: [
+            stillAheadFilter(),
+            {
+              $or: [
+                { status: "pending" },
+                { status: "inprogress", "donors.0": { $exists: true }, $expr: { $lt: [{ $size: { $ifNull: ["$donors", []] } }, { $ifNull: ["$unitsNeeded", 1] }] } },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        $addFields: {
+          nearRank: { $cond: [{ $eq: ["$recipientDistrictId", district] }, 0, { $cond: [{ $in: ["$recipientDistrictId", division] }, 1, 2] }] },
+        },
+      },
+      { $sort: { nearRank: 1, donationDate: 1, donationTime: 1, _id: 1 } },
+      { $limit: limit },
+    ])
+    .toArray();
+  const data = rows.map((doc) => {
+    const units = doc.unitsNeeded ?? 1;
+    const confirmed = donorsOf(doc).length;
+    return {
+      id: doc._id.toHexString(),
+      bloodGroup: doc.bloodGroup,
+      unitsNeeded: units,
+      confirmedCount: confirmed,
+      bagsStillNeeded: units - confirmed,
+      hospitalName: doc.hospitalName,
+      recipientDistrictId: doc.recipientDistrictId,
+      recipientDistrict: doc.recipientDistrict,
+      recipientUpazila: doc.recipientUpazila,
+      donationDate: doc.donationDate,
+      donationTime: doc.donationTime,
+      urgency: doc.urgency ?? "normal",
+      status: doc.status,
+      near: (["district", "division", "other"] as const)[(doc as unknown as { nearRank: number }).nearRank],
+    };
+  });
+  return { data, meta };
+}
+
+const REPORT_LABELS: Record<ReportReason, string> = {
+  money: "Asking for money",
+  fake: "Looks fake",
+  filled: "Already filled",
+  other: "Other",
+};
+
+// "report this request": lands in the admin's messages inbox, once per person per request
+async function report(user: AuthUser, id: ObjectId, reason: ReportReason, note?: string) {
+  const doc = await findOr404(id);
+  if (isOwner(user, doc)) throw new AppError(403, "You can't report your own request", "OWN_REQUEST");
+  const col = await contactCol();
+  if (await col.findOne({ topic: "report", requestId: id, reporterId: user.id })) {
+    throw new AppError(409, "You already reported this request", "ALREADY_REPORTED");
+  }
+  const text = `Report: ${REPORT_LABELS[reason]}. ${doc.bloodGroup} request for ${doc.recipientName} at ${doc.hospitalName}.${note ? `\n\n${note}` : ""}`;
+  try {
+    await col.insertOne({
+      name: user.name,
+      email: user.email,
+      topic: "report",
+      message: text,
+      requestId: id,
+      reporterId: user.id,
+      reason,
+      status: "new",
+      createdAt: new Date(),
+    });
+  } catch (err) {
+    // two clicks at once: the unique index keeps one
+    if ((err as { code?: number }).code === 11000) throw new AppError(409, "You already reported this request", "ALREADY_REPORTED");
+    throw err;
+  }
+  return { requestId: id.toHexString(), reason };
 }
 
 // the public share card: enough for the picture, nothing that points to a person.
@@ -674,4 +792,6 @@ export const requestService = {
   confirm,
   certificate,
   card,
+  forMe,
+  report,
 };

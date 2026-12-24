@@ -14,6 +14,11 @@ async function createIndexes(db: Db) {
     db.collection("fundings").createIndex({ status: 1, createdAt: -1 }),
     db.collection("user").createIndex({ status: 1, bloodGroup: 1, districtId: 1 }),
     db.collection("contactMessages").createIndex({ createdAt: -1 }),
+    // one report per person per request
+    db.collection("contactMessages").createIndex(
+      { requestId: 1, reporterId: 1 },
+      { unique: true, partialFilterExpression: { topic: "report" } },
+    ),
     db.collection("notifications").createIndex({ userId: 1, createdAt: -1 }),
   ]);
 }

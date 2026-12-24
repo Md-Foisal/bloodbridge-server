@@ -39,6 +39,8 @@ The name comes from `SITE_NAME` in `.env` (see `src/app/config`), so it shows up
 - **Safer donating**: before confirming, the donor is warned when their 90 days aren't over or their blood group doesn't suit the patient (`warnings` on the request and in the Donate answer). It never blocks the flow the brief asks for. A donor can step back with "I can't make it" and a short reason, and the request opens again. Donors hear when a request they said yes to goes back to pending, moves or is deleted.
 - **More than one bag**: a request can need 1 to 4 bags (`unitsNeeded`). The first donor moves it to in progress like always, and more donors can join until it is covered (`donors[]`, `confirmedCount`). `donor` is always the first donor.
 - **Requester confirms**: marking a request done confirms the donation, with an optional thank-you note the donor sees in their history and on the certificate. Deleting a done request, or staff moving it out of done, keeps a copy in `requestArchive`: it leaves every list and count, but the donor's history, donation count and certificate keep it.
+- **Progress times**: each donor's confirm time, `doneAt`, `thankedAt` and `canceledAt` are saved when they happen, so the details page can show how far a request got. Older requests fall back to the status history.
+- **Report a request**: a logged-in user can report someone else's request once (asking for money, looks fake, already filled, other). It lands in the admin's messages inbox with the topic `report`.
 - **Phone after a match**: an optional phone on the profile, shown only to the requester and the donors of the same request on its details page. Never in search, lists, cards or emails.
 - **Donate again reminder**: a daily Vercel cron emails donors whose 90 days ended, if they have emails on. With `CRON_SECRET` set, the same job also moves seeded demo requests forward before their date passes, so the demo always has open requests.
 - **No past times**: a request can't be created or moved to a date and time that has already gone (Dhaka time).
@@ -71,6 +73,7 @@ All routes start with `/api`. Lists come back as `{ data, meta: { page, limit, t
 | POST | `/requests` | logged in, active |
 | GET | `/requests/mine?status&urgency&page&limit` (`meta.counts`: all and per status, ignores the status and urgency filters) | logged in |
 | GET | `/requests/mine/recent` | logged in |
+| GET | `/requests/for-me` (up to 3 open requests my blood suits, my district first, then my division) | logged in |
 | GET | `/requests/:id` (phones only between the requester and the donors) | logged in |
 | PATCH / DELETE | `/requests/:id` (any status; deleting a done request keeps a copy for the donor's history and certificate) | requester or admin |
 | PATCH | `/requests/:id/status` (`note`: the requester's thank-you when marking done) | requester (inprogress → done/canceled/pending), volunteer, admin |
@@ -79,6 +82,7 @@ All routes start with `/api`. Lists come back as `{ data, meta: { page, limit, t
 | GET | `/cron/donate-again` (daily: "you can donate again" email, and seeded demo requests near their date move 14 to 21 days on) | Vercel cron (`CRON_SECRET`) |
 | POST | `/requests/:id/donate` | logged in, active, complete profile, not the requester |
 | GET | `/requests/:id/certificate` (certificate data for a done donation) | the donor only |
+| POST | `/requests/:id/report` (reason and a short note, goes to the admin's messages) | logged in, not the requester |
 | GET | `/requests/:id/card` (share card: blood group, hospital, place, date, urgency, status, `datePassed`, `unitsNeeded`, `confirmedCount`; no names or contacts; canceled is a 404) | public (cached 60 s) |
 | GET | `/notifications?limit` | logged in (blocked too) |
 | PATCH | `/notifications/:id/read`, `/notifications/read-all` | owner (blocked too) |

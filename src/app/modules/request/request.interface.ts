@@ -48,6 +48,10 @@ export interface DonationRequestDoc {
   confirmedByRequester?: boolean;
   confirmedAt?: Date;
   thankYouNote?: string;
+  // when each step was reached, for the progress line (old requests have none)
+  doneAt?: Date;
+  thankedAt?: Date;
+  canceledAt?: Date;
   statusHistory: StatusChange[];
   seed?: boolean; // demo data from npm run seed
   createdAt: Date;

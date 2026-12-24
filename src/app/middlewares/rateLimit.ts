@@ -18,5 +18,6 @@ export const apiLimit = limiter({ windowMs: MINUTE, limit: 300 });
 // every message costs a gemini call
 export const chatLimit = limiter({ windowMs: MINUTE, limit: 12 });
 export const contactLimit = limiter({ windowMs: 10 * MINUTE, limit: 5 });
+export const reportLimit = limiter({ windowMs: 10 * MINUTE, limit: 5 });
 // every call opens a new payment session
 export const checkoutLimit = limiter({ windowMs: 10 * MINUTE, limit: 10 });

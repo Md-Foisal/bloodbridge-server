@@ -3,7 +3,7 @@ import { currentUser } from "../../middlewares/auth.js";
 import { toObjectId } from "../../utils/objectId.js";
 import { parse } from "../../utils/parse.js";
 import { requestService } from "./request.service.js";
-import { allQuerySchema, mineQuerySchema, pendingQuerySchema } from "./request.validation.js";
+import { allQuerySchema, forMeQuerySchema, mineQuerySchema, pendingQuerySchema } from "./request.validation.js";
 
 const idOf = (req: Request) => toObjectId(req.params.id, "request id");
 
@@ -17,6 +17,13 @@ export const requestController = {
   },
   async recent(req: Request, res: Response) {
     res.json({ data: await requestService.recent(currentUser(req)) });
+  },
+  async forMe(req: Request, res: Response) {
+    res.json(await requestService.forMe(currentUser(req), parse(forMeQuerySchema, req.query).limit));
+  },
+  async report(req: Request, res: Response) {
+    const data = await requestService.report(currentUser(req), idOf(req), req.body.reason, req.body.note);
+    res.status(201).json({ data, message: "Thanks, an admin will take a look" });
   },
   async pending(req: Request, res: Response) {
     res.json(await requestService.pending(parse(pendingQuerySchema, req.query)));
