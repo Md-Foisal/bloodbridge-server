@@ -172,6 +172,7 @@ describe("faces", () => {
     await api.as("donor", { image: "https://i.ibb.co/blocked.jpg", createdAt: t(0), status: "blocked" });
     await api.as("donor", { image: "http://insecure.example/x.jpg", createdAt: t(0) });
     await api.as("donor", { image: null, createdAt: t(0) });
+    await api.as("donor", { image: "https://randomuser.me/api/portraits/men/3.jpg", createdAt: t(0) });
     await api.as("donor", { image: "https://i.ibb.co/new.jpg", createdAt: t(2) });
 
     const res = await api.request("GET", "/api/stats/faces");

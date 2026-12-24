@@ -240,7 +240,8 @@ async function activity(limit: number): Promise<ActivityEvent[]> {
 async function faces(limit: number): Promise<string[]> {
   const rows = await (await usersCol())
     .aggregate<{ image: string }>([
-      { $match: { status: { $ne: "blocked" }, image: { $regex: /^https:\/\// } } },
+      // never the old stock photos from earlier demo data
+      { $match: { status: { $ne: "blocked" }, image: { $regex: /^https:\/\//, $not: /randomuser\.me/i } } },
       { $addFields: { availableRank: { $cond: [{ $eq: ["$available", false] }, 1, 0] } } },
       { $sort: { availableRank: 1, createdAt: -1, _id: -1 } },
       { $limit: limit * 2 },
