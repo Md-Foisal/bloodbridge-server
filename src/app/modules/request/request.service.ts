@@ -77,6 +77,14 @@ const urgencyMatch = (urgency?: Urgency): Filter<DonationRequestDoc> =>
 // one page of requests plus how many there are per status for the header chips.
 // scope = what this list is about (mine, or the search/group/district on all), without the
 // status and urgency filters, so the chips stay put when one is clicked
+// the requester's photo as it is on their profile now (a photo only, never email or phone)
+async function withRequesterImage<T extends { requesterId: ObjectId }>(docs: T[]) {
+  const ids = [...new Set(docs.map((d) => d.requesterId.toHexString()))].map((id) => new ObjectId(id));
+  const users = ids.length ? await (await usersCol()).find({ _id: { $in: ids } }, { projection: { image: 1 } }).toArray() : [];
+  const image = new Map(users.map((u) => [u._id.toHexString(), u.image ?? null]));
+  return docs.map((d) => ({ ...d, requesterImage: image.get(d.requesterId.toHexString()) ?? null }));
+}
+
 async function list(scope: Filter<DonationRequestDoc>, query: PageQuery & { status?: RequestStatus; urgency?: Urgency }) {
   const col = await requestsCol();
   const listFilter = { ...scope, ...(query.status && { status: query.status }), ...urgencyMatch(query.urgency) };
@@ -87,7 +95,7 @@ async function list(scope: Filter<DonationRequestDoc>, query: PageQuery & { stat
   ]);
   const per = Object.fromEntries(REQUEST_STATUSES.map((s) => [s, statusRows.find((r) => r._id === s)?.count ?? 0]));
   const counts = { all: statusRows.reduce((n, r) => n + r.count, 0), ...per };
-  return paged(data.map(shape), total, query, { counts });
+  return paged(await withRequesterImage(data.map(shape)), total, query, { counts });
 }
 
 async function findOr404(id: ObjectId) {
@@ -133,6 +141,11 @@ async function phonesOf(ids: string[]) {
 // names and emails only go to the requester, the donors, volunteers and admins.
 // phones are stricter: the requester sees the donors' phones, a donor sees the requester's
 async function details(user: AuthUser, id: ObjectId) {
+  const [doc] = await withRequesterImage([await detailsFor(user, id)]);
+  return doc;
+}
+
+async function detailsFor(user: AuthUser, id: ObjectId) {
   const live = await (await requestsCol()).findOne({ _id: id });
   if (!live) {
     // a deleted finished donation (even one staff reopened before it was deleted):
@@ -210,7 +223,7 @@ const mine = (user: AuthUser, query: PageQuery & { status?: RequestStatus; urgen
   list({ requesterId: user._id }, query);
 
 const recent = async (user: AuthUser) =>
-  (await (await requestsCol()).find({ requesterId: user._id }).sort(newestFirst).limit(3).toArray()).map(shape);
+  withRequesterImage((await (await requestsCol()).find({ requesterId: user._id }).sort(newestFirst).limit(3).toArray()).map(shape));
 
 const urgencyRank = { $indexOfArray: [[...URGENCIES], { $ifNull: ["$urgency", "normal"] }] };
 const SORTS: Record<PendingSort, Record<string, 1 | -1>> = {

@@ -148,3 +148,22 @@ describe("report a request", () => {
     assert.equal(res.status, 400);
   });
 });
+
+describe("requester photo", () => {
+  test("details and the logged-in lists carry the requester's current photo, the public list does not", async () => {
+    const owner = await api.as("donor", { image: "https://i.ibb.co/old.jpg" });
+    const admin = await api.as("admin");
+    const stranger = await api.as("donor");
+    const id = await api.addRequest(owner);
+    await api.users.updateOne({ _id: owner._id }, { $set: { image: "https://i.ibb.co/new.jpg" } });
+
+    assert.equal((await stranger.get(`/api/requests/${id}`)).body.data.requesterImage, "https://i.ibb.co/new.jpg");
+    assert.equal((await owner.get("/api/requests/mine")).body.data[0].requesterImage, "https://i.ibb.co/new.jpg");
+    assert.equal((await owner.get("/api/requests/mine/recent")).body.data[0].requesterImage, "https://i.ibb.co/new.jpg");
+    assert.equal((await admin.get("/api/requests")).body.data[0].requesterImage, "https://i.ibb.co/new.jpg");
+    assert.equal((await api.request("GET", "/api/requests/pending")).body.data[0].requesterImage, undefined);
+
+    await api.users.updateOne({ _id: owner._id }, { $set: { image: null } });
+    assert.equal((await stranger.get(`/api/requests/${id}`)).body.data.requesterImage, null);
+  });
+});
