@@ -47,6 +47,7 @@ if (missing.length) {
 
 const slug = config.siteName.toLowerCase().replace(/[^a-z0-9]+/g, "");
 const domain = process.env.SEED_EMAIL_DOMAIN || `${slug}.demo`;
+const AVATAR_BASE = "https://joinbloodbridge.vercel.app/demo-avatars";
 
 // same numbers every run, so the demo looks the same after a re-seed
 let state = 20261223;
@@ -144,8 +145,8 @@ async function createUsers(db: Db) {
       name: person.name,
       email,
       emailVerified: false,
-      // no stock photos: the site shows initials until someone adds their own picture
-      image: null,
+      // made-up faces served by the site, one per demo person, named like the email
+      image: `${AVATAR_BASE}/${email.split("@")[0]}.webp`,
       role,
       status: "active",
       available: true,
