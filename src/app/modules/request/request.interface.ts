@@ -49,6 +49,17 @@ export interface DonationRequestDoc {
   confirmedAt?: Date;
   thankYouNote?: string;
   statusHistory: StatusChange[];
+  seed?: boolean; // demo data from npm run seed
   createdAt: Date;
   updatedAt: Date;
+}
+
+// a finished donation kept for the donor after the request was deleted or reopened
+export interface ArchivedRequestDoc extends Omit<DonationRequestDoc, "_id"> {
+  _id?: ObjectId;
+  requestId: ObjectId;
+  archivedReason: "deleted" | "reopened";
+  archivedBy: string; // user id
+  deletedAt?: Date; // set when the request itself was deleted
+  archivedAt: Date;
 }

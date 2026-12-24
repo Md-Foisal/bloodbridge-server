@@ -201,16 +201,113 @@ describe("donors hear when plans change", () => {
   });
 });
 
-describe("closed requests", () => {
-  test("done can't be deleted or edited, canceled can't be edited but can be deleted", async () => {
+describe("edit and delete in every status", () => {
+  test("done and canceled can be edited and deleted again, as the brief says", async () => {
     const owner = await api.as("donor");
-    const done = await api.addRequest(owner, { status: "done" });
-    const del = await owner.delete(`/api/requests/${done}`);
-    assert.deepEqual([del.status, del.body.code, del.body.message], [409, "DONE_STAYS", "Finished donations stay in the donor's history"]);
-    assert.equal((await owner.patch(`/api/requests/${done}`, { hospitalName: "Another Hospital" })).body.code, "REQUEST_CLOSED");
-    const canceled = await api.addRequest(owner, { status: "canceled" });
-    assert.equal((await owner.patch(`/api/requests/${canceled}`, { hospitalName: "Another Hospital" })).status, 409);
-    assert.equal((await owner.delete(`/api/requests/${canceled}`)).status, 200);
+    const admin = await api.as("admin");
+    for (const status of ["pending", "inprogress", "done", "canceled"] as const) {
+      const id = await api.addRequest(owner, { status, donationDate: addDays(dhakaDate(), -3) });
+      // an old date can stay as it is when something else is edited
+      assert.equal((await owner.patch(`/api/requests/${id}`, { hospitalName: "Edited Hospital" })).status, 200, status);
+      const byAdmin = await api.addRequest(owner, { status });
+      assert.equal((await admin.delete(`/api/requests/${byAdmin}`)).status, 200, status);
+      assert.equal((await owner.delete(`/api/requests/${id}`)).status, 200, status);
+    }
+  });
+
+  test("a deleted finished donation leaves every list but stays with the donor", async () => {
+    const owner = await api.as("donor");
+    const admin = await api.as("admin");
+    const donor = await api.as("donor", { name: "Kept Donor" });
+    const id = await api.addRequest(owner, { recipientName: "Gone Patient" });
+    await donor.post(`/api/requests/${id}/donate`);
+    await owner.patch(`/api/requests/${id}/status`, { status: "done", note: "Thank you" });
+    assert.equal((await owner.delete(`/api/requests/${id}`)).status, 200);
+
+    // gone for the owner, staff and the public
+    assert.equal((await owner.get("/api/requests/mine")).body.meta.counts.all, 0);
+    assert.equal((await admin.get("/api/requests")).body.meta.total, 0);
+    assert.equal((await owner.get(`/api/requests/${id}`)).status, 404);
+    assert.equal((await admin.get(`/api/requests/${id}`)).status, 404);
+    assert.equal((await api.request("GET", "/api/stats/public")).body.data.done, 0);
+
+    // the donor keeps the donation, the count, the note and the certificate
+    const me = (await donor.get("/api/users/me")).body.data;
+    assert.equal(me.donationsCount, 1);
+    const history = (await donor.get("/api/users/me/donations")).body.data;
+    assert.deepEqual(
+      history.map((h: { requestId: string; archived: boolean; thankYouNote: string }) => [h.requestId, h.archived, h.thankYouNote]),
+      [[id, true, "Thank you"]],
+    );
+    const cert = await donor.get(`/api/requests/${id}/certificate`);
+    assert.deepEqual([cert.status, cert.body.data.donorName, cert.body.data.confirmedByRequester], [200, "Kept Donor", true]);
+    const page = await donor.get(`/api/requests/${id}`);
+    assert.deepEqual([page.status, page.body.data.deleted, page.body.data.recipientName], [200, true, "Gone Patient"]);
+    assert.equal((await (await api.as("donor")).get(`/api/requests/${id}/certificate`)).status, 404);
+  });
+
+  test("staff moving a done request back doesn't erase the donor's donation", async () => {
+    const owner = await api.as("donor");
+    const volunteer = await api.as("volunteer");
+    const donor = await api.as("donor");
+    const id = await api.addRequest(owner);
+    await donor.post(`/api/requests/${id}/donate`);
+    await owner.patch(`/api/requests/${id}/status`, { status: "done" });
+    const lastDonatedAt = (await donor.get("/api/users/me")).body.data.lastDonatedAt;
+
+    await volunteer.patch(`/api/requests/${id}/status`, { status: "canceled" });
+    let me = (await donor.get("/api/users/me")).body.data;
+    assert.deepEqual([me.donationsCount, me.lastDonatedAt], [1, lastDonatedAt]);
+    let history = (await donor.get("/api/users/me/donations")).body.data;
+    assert.deepEqual(history.map((h: { status: string; archived: boolean }) => [h.status, h.archived]), [["done", true]]);
+    assert.equal((await donor.get(`/api/requests/${id}/certificate`)).status, 200);
+
+    // done again: one donation, not two
+    await volunteer.patch(`/api/requests/${id}/status`, { status: "done" });
+    me = (await donor.get("/api/users/me")).body.data;
+    history = (await donor.get("/api/users/me/donations")).body.data;
+    assert.deepEqual([me.donationsCount, history.length, history[0].archived], [1, 1, false]);
+  });
+});
+
+describe("no time in the past", () => {
+  test("today with a time that has gone is refused on create and edit", async () => {
+    const { dhakaTime } = await import("../src/app/utils/dates.js");
+    const owner = await api.as("donor");
+    const today = dhakaDate();
+    // 00:00 has always passed (unless the test runs in the first minute of the day in dhaka)
+    if (dhakaTime() === "00:00") return;
+    const early = await owner.post("/api/requests", newRequest({ donationDate: today, donationTime: "00:00" }));
+    assert.deepEqual([early.status, early.body.message], [400, "Pick a time later than now"]);
+    if (dhakaTime() < "23:59") assert.equal((await owner.post("/api/requests", newRequest({ donationDate: today, donationTime: "23:59" }))).status, 201);
+
+    const id = await api.addRequest(owner);
+    assert.equal((await owner.patch(`/api/requests/${id}`, { donationDate: today, donationTime: "00:00" })).body.message, "Pick a time later than now");
+    assert.equal((await owner.patch(`/api/requests/${id}`, { donationDate: addDays(today, -1) })).body.message, "Donation date can't be in the past");
+  });
+});
+
+describe("demo requests never run dry", () => {
+  test("the daily job moves seeded open requests near their date 14-21 days on, nothing else", async () => {
+    process.env.CRON_SECRET = "cron-test";
+    const owner = await api.as("donor");
+    const today = dhakaDate();
+    const soon = await api.addRequest(owner, { seed: true, donationDate: addDays(today, 1) });
+    const passed = await api.addRequest(owner, { seed: true, donationDate: addDays(today, -2) });
+    const later = await api.addRequest(owner, { seed: true, donationDate: addDays(today, 10) });
+    const real = await api.addRequest(owner, { donationDate: addDays(today, 1) });
+    const done = await api.addRequest(owner, { seed: true, status: "done", donationDate: addDays(today, 1) });
+
+    const run = await api.request("GET", "/api/cron/donate-again", { headers: { authorization: "Bearer cron-test" } });
+    assert.equal(run.body.data.demoRequestsMoved, 2);
+    const dateOf = async (id: string) => (await api.requests.findOne({ recipientName: { $exists: true }, _id: new (await import("mongodb")).ObjectId(id) }))!.donationDate;
+    for (const id of [soon, passed]) {
+      const d = await dateOf(id);
+      assert.ok(d >= addDays(today, 14) && d <= addDays(today, 21), d);
+    }
+    assert.equal(await dateOf(later), addDays(today, 10));
+    assert.equal(await dateOf(real), addDays(today, 1));
+    assert.equal(await dateOf(done), addDays(today, 1));
   });
 });
 

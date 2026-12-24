@@ -71,6 +71,7 @@ export interface MyDonation {
   unitsNeeded: number;
   confirmedByRequester: boolean;
   thankYouNote: string | null;
+  archived: boolean;
   acceptedAt: Date | null;
   completedAt: Date | null;
   requestCreatedAt: Date;

@@ -112,6 +112,7 @@ describe("my donations", () => {
       unitsNeeded: 1,
       confirmedByRequester: false,
       thankYouNote: null,
+      archived: false,
       acceptedAt: accepted.toISOString(),
       completedAt: completed.toISOString(),
       requestCreatedAt: created.toISOString(),

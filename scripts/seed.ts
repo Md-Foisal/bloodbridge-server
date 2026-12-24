@@ -240,7 +240,8 @@ function createRequests(users: SeedUser[]) {
       // taken a while ago: posted at least 4 days back so the donor step is older than 48 h
       if (status === "inprogress" && !green) ago = Math.max(ago, 4);
       createdAt = green ? new Date(Date.now() - between(20, 40) * HOUR_MS) : at(addDays(today, -ago), between(7, 22));
-      donationDate = addDays(today, between(1, ago > 20 ? 20 : 12));
+      // open ones are 5 to 30 days out, the daily job moves them on before they pass
+      donationDate = status === "pending" ? addDays(today, between(5, 30)) : addDays(today, between(1, ago > 20 ? 20 : 12));
     } else {
       // a few closed ones in the last two weeks too, so the daily chart is not empty
       // more of them in the recent months: the site is growing

@@ -1,4 +1,4 @@
-import { usersCol } from "../../config/collections.js";
+import { requestsCol, usersCol } from "../../config/collections.js";
 import { config } from "../../config/index.js";
 import { addDays, DONATION_GAP_DAYS, dhakaDate } from "../../utils/dates.js";
 import { escapeHtml, sendEmails } from "../../utils/mailer.js";
@@ -35,4 +35,28 @@ async function donateAgain(today = dhakaDate()) {
   return { date: today, found: people.length, sent };
 }
 
-export const cronService = { donateAgain };
+// demo data that never runs dry: seeded open requests whose date is two days away or less
+// move 14 to 21 days ahead, so the public list and the map always have open requests.
+// requests real people post are never touched
+async function refreshDemoRequests(today = dhakaDate()) {
+  const col = await requestsCol();
+  const due = await col.find({ seed: true, status: "pending", donationDate: { $lte: addDays(today, 2) } }, { projection: { _id: 1 } }).toArray();
+  if (!due.length) return 0;
+  const now = new Date();
+  await col.bulkWrite(
+    due.map((r, i) => ({
+      updateOne: {
+        filter: { _id: r._id },
+        update: { $set: { donationDate: addDays(today, 14 + ((i * 3 + r._id.getTimestamp().getSeconds()) % 8)), updatedAt: now } },
+      },
+    })),
+  );
+  return due.length;
+}
+
+async function daily(today = dhakaDate()) {
+  const moved = await refreshDemoRequests(today);
+  return { ...(await donateAgain(today)), demoRequestsMoved: moved };
+}
+
+export const cronService = { donateAgain, refreshDemoRequests, daily };

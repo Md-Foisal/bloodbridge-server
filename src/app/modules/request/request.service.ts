@@ -1,5 +1,5 @@
 import { ObjectId, type Filter } from "mongodb";
-import { requestsCol, usersCol } from "../../config/collections.js";
+import { requestArchiveCol, requestsCol, usersCol } from "../../config/collections.js";
 import type { AuthUser } from "../../middlewares/auth.js";
 import { AppError } from "../../utils/AppError.js";
 import {
@@ -28,7 +28,7 @@ import { escapeRegex, paged, skipFor, type PageQuery } from "../../utils/paginat
 import { geoService } from "../geo/geo.service.js";
 import { notificationService } from "../notification/notification.service.js";
 import type { DonationRequestDoc, RequestDonor } from "./request.interface.js";
-import type { CreateRequestInput, PendingSort, UpdateRequestInput } from "./request.validation.js";
+import { isLaterToday, type CreateRequestInput, type PendingSort, type UpdateRequestInput } from "./request.validation.js";
 
 const newestFirst = { createdAt: -1 as const, _id: -1 as const };
 
@@ -91,6 +91,27 @@ const isOwner = (user: AuthUser, doc: DonationRequestDoc) => doc.requesterId.equ
 
 const isDonorOf = (user: AuthUser, doc: DonationRequestDoc) => donorsOf(doc).some((d) => d.id === user.id);
 
+async function archive(doc: DonationRequestDoc, reason: "deleted" | "reopened", by: AuthUser) {
+  const { _id, ...rest } = doc;
+  const now = new Date();
+  await (await requestArchiveCol()).insertOne({
+    ...rest,
+    requestId: _id!,
+    archivedReason: reason,
+    archivedBy: by.id,
+    archivedAt: now,
+    ...(reason === "deleted" && { deletedAt: now }),
+  });
+}
+
+// the latest kept copy of a finished donation this user gave to
+async function archivedFor(user: AuthUser, id: ObjectId) {
+  const copy = await (await requestArchiveCol()).find({ requestId: id, $or: [{ "donor.id": user.id }, { "donors.id": user.id }] }).sort({ archivedAt: -1 }).limit(1).next();
+  if (!copy) return null;
+  const { requestId, archivedReason, archivedBy: _by, archivedAt: _at, _id: _copyId, ...doc } = copy;
+  return { doc: { ...doc, _id: requestId } as DonationRequestDoc, deleted: archivedReason === "deleted" };
+}
+
 // phone numbers by user id, for the two sides of a match only
 async function phonesOf(ids: string[]) {
   const valid = ids.filter((id) => ObjectId.isValid(id)).map((id) => new ObjectId(id));
@@ -103,7 +124,14 @@ async function phonesOf(ids: string[]) {
 // names and emails only go to the requester, the donors, volunteers and admins.
 // phones are stricter: the requester sees the donors' phones, a donor sees the requester's
 async function details(user: AuthUser, id: ObjectId) {
-  const doc = await findOr404(id);
+  const live = await (await requestsCol()).findOne({ _id: id });
+  if (!live) {
+    // a deleted finished donation: only its donors can still open it, from their history
+    const kept = await archivedFor(user, id);
+    if (!kept?.deleted) throw new AppError(404, "Donation request not found", "NOT_FOUND");
+    return { ...shape(kept.doc), deleted: true };
+  }
+  const doc = live;
   const owner = isOwner(user, doc);
   const donor = isDonorOf(user, doc);
   const mayKnowDonor = owner || donor || user.role === "admin" || user.role === "volunteer";
@@ -291,16 +319,17 @@ function all(
 async function update(user: AuthUser, id: ObjectId, input: UpdateRequestInput) {
   const doc = await findOr404(id);
   assertOwnerOrAdmin(user, doc, "edit");
-  if (doc.status === "done" || doc.status === "canceled") {
-    throw new AppError(409, `A ${doc.status} request can't be edited any more`, "REQUEST_CLOSED");
-  }
   if (input.unitsNeeded !== undefined && input.unitsNeeded < donorsOf(doc).length) {
     throw new AppError(409, `${donorsOf(doc).length} donors have already confirmed, so it can't be fewer bags`, "UNITS_TOO_LOW");
   }
 
   const { recipientDistrictId, recipientUpazilaId, ...rest } = input;
-  if (rest.donationDate && rest.donationDate !== doc.donationDate && rest.donationDate < dhakaDate()) {
-    throw new AppError(400, "Donation date can't be in the past", "VALIDATION_ERROR");
+  // only checked when the date or time really changes, so an old request can still be edited
+  const date = rest.donationDate ?? doc.donationDate;
+  const time = rest.donationTime ?? doc.donationTime;
+  if (date !== doc.donationDate || time !== doc.donationTime) {
+    if (date < dhakaDate()) throw new AppError(400, "Donation date can't be in the past", "VALIDATION_ERROR");
+    if (!isLaterToday(date, time)) throw new AppError(400, "Pick a time later than now", "VALIDATION_ERROR");
   }
   const set: Partial<DonationRequestDoc> = { ...rest, updatedAt: new Date() };
   if (recipientDistrictId || recipientUpazilaId) {
@@ -331,7 +360,8 @@ async function update(user: AuthUser, id: ObjectId, input: UpdateRequestInput) {
 async function remove(user: AuthUser, id: ObjectId) {
   const doc = await findOr404(id);
   assertOwnerOrAdmin(user, doc, "delete");
-  if (doc.status === "done") throw new AppError(409, "Finished donations stay in the donor's history", "DONE_STAYS");
+  // a finished donation leaves every list but stays in the donor's history and certificate
+  if (doc.status === "done") await archive(doc, "deleted", user);
   await (await requestsCol()).deleteOne({ _id: id });
   if (doc.status !== "canceled" && donorsOf(doc).length) {
     await tellDonors(donorsOf(doc), user, doc, "donor_released", "A request you were donating for was removed", `The ${doc.bloodGroup} request for ${doc.recipientName} on ${readableDateTime(doc.donationDate, doc.donationTime)} was deleted. You don't need to go.`);
@@ -388,6 +418,9 @@ async function changeStatus(user: AuthUser, id: ObjectId, status: RequestStatus,
     const label = { pending: "pending", inprogress: "in progress", done: "done", canceled: "canceled" }[status];
     throw new AppError(409, `This request is already ${label}`, "SAME_STATUS");
   }
+
+  // staff moving a finished donation back: the donor keeps it in their history
+  if (doc.status === "done") await archive(doc, "reopened", user);
 
   const now = new Date();
   const confirm = status === "done" && owner;
@@ -593,7 +626,11 @@ async function card(id: ObjectId) {
 
 // what the donor's certificate shows, only for the donor of a finished donation
 async function certificate(user: AuthUser, id: ObjectId) {
-  const doc = await findOr404(id);
+  const live = await (await requestsCol()).findOne({ _id: id });
+  // deleted or moved out of done by staff: the kept copy still makes the certificate
+  const kept = live?.status === "done" ? null : await archivedFor(user, id);
+  const doc = kept?.doc ?? live;
+  if (!doc) throw new AppError(404, "Donation request not found", "NOT_FOUND");
   const mine = donorsOf(doc).find((d) => d.id === user.id);
   if (!mine) throw new AppError(403, "Only the donor can get this certificate", "NOT_DONOR");
   if (doc.status !== "done") throw new AppError(409, "The certificate is ready once the donation is marked done", "NOT_DONE");

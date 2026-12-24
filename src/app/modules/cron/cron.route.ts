@@ -13,7 +13,7 @@ function assertCron(req: Request) {
 
 router.get("/donate-again", async (req: Request, res: Response) => {
   assertCron(req);
-  res.set("Cache-Control", "no-store").json({ data: await cronService.donateAgain() });
+  res.set("Cache-Control", "no-store").json({ data: await cronService.daily() });
 });
 
 export const CronRoutes = router;

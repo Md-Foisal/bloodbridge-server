@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { MAX_UNITS, REQUEST_STATUSES, URGENCIES, WITHDRAW_REASONS } from "../../utils/constants.js";
-import { dhakaDate, isRealDate } from "../../utils/dates.js";
+import { dhakaDate, dhakaTime, isRealDate } from "../../utils/dates.js";
 import { pageQuerySchema } from "../../utils/pagination.js";
 import { bloodGroupQuery, bloodGroupSchema, geoId, optionalQuery } from "../../utils/zod.js";
 
@@ -43,12 +43,17 @@ const requestFields = {
 
 const note = z.string().trim().max(300, "Keep the note under 300 characters");
 
-export const createRequestSchema = z.object({
-  ...requestFields,
-  donationDate: donationDate.refine(notInPast, "Donation date can't be in the past"),
-  urgency: requestFields.urgency.default("normal"),
-  unitsNeeded: requestFields.unitsNeeded.default(1),
-});
+// today is fine, but not a time that has already gone (dhaka time)
+export const isLaterToday = (date: string, time: string) => date !== dhakaDate() || time > dhakaTime();
+
+export const createRequestSchema = z
+  .object({
+    ...requestFields,
+    donationDate: donationDate.refine(notInPast, "Donation date can't be in the past"),
+    urgency: requestFields.urgency.default("normal"),
+    unitsNeeded: requestFields.unitsNeeded.default(1),
+  })
+  .refine((b) => isLaterToday(b.donationDate, b.donationTime), { message: "Pick a time later than now", path: ["donationTime"] });
 
 // every field optional on edit, the past date check runs in the service only if the date changed
 export const updateRequestSchema = z

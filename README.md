@@ -38,9 +38,10 @@ The name comes from `SITE_NAME` in `.env` (see `src/app/config`), so it shows up
 - **Donation certificate**: the donor of a done request gets the data for a certificate (certificate number, name, blood group, date, hospital and place). Nobody else can read it.
 - **Safer donating**: before confirming, the donor is warned when their 90 days aren't over or their blood group doesn't suit the patient (`warnings` on the request and in the Donate answer). It never blocks the flow the brief asks for. A donor can step back with "I can't make it" and a short reason, and the request opens again. Donors hear when a request they said yes to goes back to pending, moves or is deleted.
 - **More than one bag**: a request can need 1 to 4 bags (`unitsNeeded`). The first donor moves it to in progress like always, and more donors can join until it is covered (`donors[]`, `confirmedCount`). `donor` is always the first donor.
-- **Requester confirms**: marking a request done confirms the donation, with an optional thank-you note the donor sees in their history and on the certificate. Done requests stay (they can't be deleted), and closed ones can't be edited.
+- **Requester confirms**: marking a request done confirms the donation, with an optional thank-you note the donor sees in their history and on the certificate. Deleting a done request, or staff moving it out of done, keeps a copy in `requestArchive`: it leaves every list and count, but the donor's history, donation count and certificate keep it.
 - **Phone after a match**: an optional phone on the profile, shown only to the requester and the donors of the same request on its details page. Never in search, lists, cards or emails.
-- **Donate again reminder**: a daily Vercel cron emails donors whose 90 days ended, if they have emails on.
+- **Donate again reminder**: a daily Vercel cron emails donors whose 90 days ended, if they have emails on. The same job moves seeded demo requests forward before their date passes, so the demo always has open requests.
+- **No past times**: a request can't be created or moved to a date and time that has already gone (Dhaka time).
 - **Privacy**: the public list of open requests only sends the card fields. On a request's details page the donor's name and email are shown only to the requester, the donor, volunteers and admins.
 - Validation with zod on every input, the same error shape everywhere, rate limits on chat, contact and checkout, security headers, CORS only for the site.
 
@@ -71,11 +72,11 @@ All routes start with `/api`. Lists come back as `{ data, meta: { page, limit, t
 | GET | `/requests/mine?status&urgency&page&limit` (`meta.counts`: all and per status, ignores the status and urgency filters) | logged in |
 | GET | `/requests/mine/recent` | logged in |
 | GET | `/requests/:id` (phones only between the requester and the donors) | logged in |
-| PATCH / DELETE | `/requests/:id` (not once done or canceled; a done request can't be deleted) | requester or admin |
+| PATCH / DELETE | `/requests/:id` (any status; deleting a done request keeps a copy for the donor's history and certificate) | requester or admin |
 | PATCH | `/requests/:id/status` (`note`: the requester's thank-you when marking done) | requester (inprogress → done/canceled/pending), volunteer, admin |
 | POST | `/requests/:id/withdraw` (`reason`: not_well, cant_travel, schedule, other) | a donor of the request |
 | POST | `/requests/:id/confirm` (`note`, after someone else marked it done) | requester |
-| GET | `/cron/donate-again` (daily "you can donate again" email) | Vercel cron (`CRON_SECRET`) |
+| GET | `/cron/donate-again` (daily: "you can donate again" email, and seeded demo requests near their date move 14 to 21 days on) | Vercel cron (`CRON_SECRET`) |
 | POST | `/requests/:id/donate` | logged in, active, complete profile, not the requester |
 | GET | `/requests/:id/certificate` (certificate data for a done donation) | the donor only |
 | GET | `/requests/:id/card` (share card: blood group, hospital, place, date, urgency, status, `datePassed`; no names or contacts; canceled is a 404) | public (cached 60 s) |
