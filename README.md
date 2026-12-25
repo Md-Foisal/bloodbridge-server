@@ -2,13 +2,17 @@
 
 The REST API behind BloodBridge, a blood donation platform for Bangladesh. People sign up as donors, post blood requests for a patient, and others nearby with the right blood group can say "I'll donate". Volunteers and admins keep the requests moving, and anyone can give a small fund to the organisation through SSLCommerz.
 
-The site itself (Next.js) lives in a separate repository. Login is done there with Better Auth, this server only checks the JWT it hands out.
+The site itself (Next.js) lives in a separate repository. Login happens there with Better Auth; this server only checks the JWT it issues.
 
 - Live API: https://bloodbridge-api.vercel.app
 - Live site: https://joinbloodbridge.vercel.app
 - Client repo: https://github.com/Md-Foisal/bloodbridge-client
 
 The name comes from `SITE_NAME` in `.env` (see `src/app/config`), so it shows up in the root route, the payment page and the chatbot.
+
+## Tech stack
+
+Node.js, Express 5, TypeScript, MongoDB (official driver), JWT verification with jose, Zod, SSLCommerz (sandbox), Google Gemini, Gmail SMTP with Nodemailer. Modular pattern (route, controller, service, validation per module).
 
 ## Features
 
@@ -36,14 +40,14 @@ The name comes from `SITE_NAME` in `.env` (see `src/app/config`), so it shows up
 - **Social sign-ups**: an account made with Google or Facebook starts without a blood group, district and upazila. `profileComplete` on `/users/me` tells the site to ask for them, and until then the account is left out of donor search, the map and match emails, and can't post a request or donate.
 - **Past dates**: a pending request whose date and time have passed drops out of the public list, the map and the stats. The requester still sees it in their own list with `datePassed: true`, so they can move the date.
 - **Donation certificate**: the donor of a done request gets the data for a certificate (certificate number, name, blood group, date, hospital and place). Nobody else can read it.
-- **Safer donating**: before confirming, the donor is warned when their 90 days aren't over or their blood group doesn't suit the patient (`warnings` on the request and in the Donate answer). It never blocks the flow the brief asks for. A donor can step back with "I can't make it" and a short reason, and the request opens again. Donors hear when a request they said yes to goes back to pending, moves or is deleted.
+- **Safer donating**: before confirming, the donor is warned when their 90 days aren't over or their blood group doesn't suit the patient (`warnings` on the request and in the Donate answer). It warns but never blocks. A donor can step back with "I can't make it" and a short reason, and the request opens again. Donors hear when a request they said yes to goes back to pending, moves or is deleted.
 - **More than one bag**: a request can need 1 to 4 bags (`unitsNeeded`). The first donor moves it to in progress like always, and more donors can join until it is covered (`donors[]`, `confirmedCount`). `donor` is always the first donor.
 - **Requester confirms**: marking a request done confirms the donation, with an optional thank-you note the donor sees in their history and on the certificate. Deleting a done request, or staff moving it out of done, keeps a copy in `requestArchive`: it leaves every list and count, but the donor's history, donation count and certificate keep it.
 - **Progress times**: each donor's confirm time, `doneAt`, `thankedAt` and `canceledAt` are saved when they happen, so the details page can show how far a request got. Older requests fall back to the status history.
 - **Report a request**: a logged-in user can report someone else's request once (asking for money, looks fake, already filled, other). It lands in the admin's messages inbox with the topic `report`.
 - **Stories**: the home page stories are written by users. A donor can write one after a finished donation, a family after one of their requests is done, and volunteers by role. An admin publishes or hides them, and the numbers in each (donations, the request, requests handled) are read live.
 - **Phone after a match**: an optional phone on the profile, shown only to the requester and the donors of the same request on its details page. Never in search, lists, cards or emails.
-- **Donate again reminder**: a daily Vercel cron emails donors whose 90 days ended, if they have emails on. With `CRON_SECRET` set, the same job also moves seeded demo requests forward before their date passes, so the demo always has open requests.
+- **Daily job**: a Vercel cron runs once a day (03:00 UTC) when `CRON_SECRET` is set, as it is in production. It emails donors whose 90 days ended, if they have emails on, and moves seeded demo requests forward before their date passes, so the demo always has open requests.
 - **No past times**: a request can't be created or moved to a date and time that has already gone (Dhaka time).
 - **Privacy**: the public list of open requests only sends the card fields. On a request's details page the donor's name and email are shown only to the requester, the donor, volunteers and admins.
 - Validation with zod on every input, the same error shape everywhere, rate limits on chat, contact and checkout, security headers, CORS only for the site.
@@ -152,13 +156,13 @@ npm run dev               # http://localhost:5000
 - `npm run seed` fills the database with demo users, requests, fundings and notifications
 - `npm run make-admin -- someone@mail.com` makes an existing account admin
 
-For the daily reminder add `CRON_SECRET` (Vercel sends it to the cron route). For the match emails add `SMTP_USER` (the Gmail address) and `SMTP_PASS` (a Gmail App Password, not the normal password); without them they are skipped. Gmail allows about 500 emails a day, and each request emails at most 20 people.
+For the daily job add `CRON_SECRET` (Vercel sends it to the cron route; without it the route answers 503 and nothing runs). For the match emails add `SMTP_USER` (the Gmail address) and `SMTP_PASS` (a Gmail App Password, not the normal password); without them they are skipped. Gmail allows about 500 emails a day, and each request emails at most 20 people.
 
 Missing keys don't crash the server: the routes that need them answer with a clear 503 until they are set.
 
 ## Deploy
 
-Vercel picks up the Express app from `src/index.ts` (`vercel.json` only sets the framework to Express). Add the same variables as `.env.example` in the project settings, with `CLIENT_URL` set to the live site and `SERVER_URL` set to the live API (SSLCommerz posts back there).
+Vercel picks up the Express app from `src/index.ts` (`vercel.json` sets the framework to Express and the daily cron). Add the variables from `.env.example` in the project settings, including `CRON_SECRET`, `SMTP_USER` and `SMTP_PASS`, with `CLIENT_URL` set to the live site and `SERVER_URL` set to the live API (SSLCommerz posts back there).
 
 ## npm packages
 
