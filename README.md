@@ -4,6 +4,7 @@ The REST API behind BloodBridge, a blood donation platform for Bangladesh. Peopl
 
 The site itself (Next.js) lives in a separate repository. Login happens there with Better Auth; this server only checks the JWT it issues.
 
+- Demo video: https://youtu.be/vxqs34ngfAM
 - Live API: https://bloodbridge-api.vercel.app
 - Live site: https://joinbloodbridge.vercel.app
 - Client repo: https://github.com/Md-Foisal/bloodbridge-client
